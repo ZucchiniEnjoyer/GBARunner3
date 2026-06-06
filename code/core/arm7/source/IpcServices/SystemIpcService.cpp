@@ -18,5 +18,11 @@ void SystemIpcService::HandleMessage(u32 data)
             SendResponseMessage(0);
             break;
         }
+        case SYSTEM_IPC_CMD_SETUP_SLEEP:
+        {
+            _systemShared = reinterpret_cast<system_shared_t*>((data >> 4) << 4);
+            SendResponseMessage(0);
+            break;
+        }
     }
 }

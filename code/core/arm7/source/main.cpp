@@ -132,9 +132,44 @@ static void initializeArm7()
     notifyArm7Ready();
 }
 
+static bool sLidClosed = false;
+
+static void checkLidStatus(void)
+{
+    if (!sSystemIpcService._systemShared)
+        return;
+
+    bool currentLidClosed = (REG_KEYXY & (1 << 7)) != 0;
+    if (currentLidClosed != sLidClosed)
+    {
+        sLidClosed = currentLidClosed;
+        if (sLidClosed)
+        {
+            sSystemIpcService._systemShared->sleepModeActive = 1;
+            ipc_setArm7SyncBits((REG_IPCSYNC >> 8) & 0xF);
+            
+            pmic_setTopBacklightEnable(false);
+            pmic_setBottomBacklightEnable(false);
+            pmic_setAmplifierEnable(false);
+            sys_setSoundPower(false);
+        }
+        else
+        {
+            sSystemIpcService._systemShared->sleepModeActive = 0;
+            ipc_setArm7SyncBits((REG_IPCSYNC >> 8) & 0xF);
+            
+            pmic_setTopBacklightEnable(true);
+            pmic_setBottomBacklightEnable(true);
+            pmic_setAmplifierEnable(true);
+            sys_setSoundPower(true);
+        }
+    }
+}
+
 static void updateArm7IdleState()
 {
     checkMcuIrq();
+    checkLidStatus();
     sGbaSaveIpcService.Update();
 
     if (sState == Arm7State::ExitRequested)

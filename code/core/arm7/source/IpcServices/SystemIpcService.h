@@ -8,6 +8,8 @@ class SystemIpcService : public ThreadIpcService
     u32 _threadStack[128];
 
 public:
+    system_shared_t* _systemShared = nullptr;
+
     SystemIpcService()
         : ThreadIpcService(IPC_CHANNEL_SYSTEM, 4, _threadStack, sizeof(_threadStack)) { }
 

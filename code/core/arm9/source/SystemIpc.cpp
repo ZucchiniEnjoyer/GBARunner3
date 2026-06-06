@@ -5,12 +5,21 @@
 #include "IpcChannels.h"
 #include "SystemIpc.h"
 
+extern "C" alignas(16) system_shared_t gSystemShared {};
+
 static void sendSystemIpcMessage(SystemIpcCommand command, u32 data)
 {
     ipc_sendWordDirect(
         (data << (IPC_FIFO_MSG_CHANNEL_BITS + 4)) |
         (command << IPC_FIFO_MSG_CHANNEL_BITS) |
         IPC_CHANNEL_SYSTEM);
+}
+
+void sysipc_init(void)
+{
+    sendSystemIpcMessage(SYSTEM_IPC_CMD_SETUP_SLEEP, (u32)&gSystemShared >> 4);
+    while (ipc_isRecvFifoEmpty());
+    ipc_recvWordDirect();
 }
 
 void sysipc_setTopBacklight(bool enabled)
