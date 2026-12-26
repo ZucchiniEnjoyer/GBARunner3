@@ -11,12 +11,10 @@ extern "C" void setupMemoryProtection()
         .WithInstructionAccessPermission(MPU_ACCESS_PERMISSION_PRIV_READ_WRITE)
         .ApplyToRegion(MPU_REGION_0);
 
-    // mpu region 1: Cached Main Memory (privileged code+data allowed; user mode still faults)
+    // mpu region 1: Cached Main Memory
     MemoryProtectionRegionBuilder(0x02000000, MPU_REGION_SIZE_4MB)
         .WithDataAccessPermission(MPU_ACCESS_PERMISSION_PRIV_READ_WRITE)
-        .WithInstructionAccessPermission(MPU_ACCESS_PERMISSION_PRIV_READ_WRITE)
         .WithDataCache()
-        .WithInstructionCache()
         .ApplyToRegion(MPU_REGION_1);
 
     // mpu region 2: GBA VRAM
@@ -74,8 +72,6 @@ void enableExtendedDsiMemoryProtection()
     // Higher-numbered regions (Region 3 Linear ROM, Region 6 IWRAM, Region 7 EWRAM) keep priority.
     MemoryProtectionRegionBuilder(0x02000000, MPU_REGION_SIZE_16MB)
         .WithDataAccessPermission(MPU_ACCESS_PERMISSION_PRIV_READ_WRITE)
-        .WithInstructionAccessPermission(MPU_ACCESS_PERMISSION_PRIV_READ_WRITE)
         .WithDataCache()
-        .WithInstructionCache()
         .ApplyToRegion(MPU_REGION_1);
 }

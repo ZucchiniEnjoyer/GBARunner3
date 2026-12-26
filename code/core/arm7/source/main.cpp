@@ -10,7 +10,6 @@
 #include <libtwl/sound/sound.h>
 #include <libtwl/sound/soundChannel.h>
 #include <libtwl/sio/sio.h>
-#include <libtwl/sio/sioRtc.h>
 #include <libtwl/gfx/gfxStatus.h>
 #include <libtwl/i2c/i2cMcu.h>
 #include <libtwl/spi/spiPmic.h>
@@ -56,23 +55,30 @@ static u32 sLidClosedFrames = 0;
 static u32 sSaveFlushWaitFrames = 0;
 static u32 sRtcUpdateFrameCounter = 0;
 
+static inline u8 arm7DecToBcd(u8 value)
+{
+    return static_cast<u8>(((value / 10u) << 4) | (value % 10u));
+}
+
 static void publishRtcDateTime(system_shared_t* shared)
 {
     if (!shared)
         return;
 
-    rtc_datetime_t dt;
-    rtc_readDateTime(&dt);
+    // libnds rtcGetTimeAndDate reads DS/DSi RTC safely without touching status/reset
+    // and returns binary [year(0..99), month(1..12), day(1..31), weekday(0..6), hour(0..23), min(0..59), sec(0..59)].
+    u8 dt[7];
+    rtcGetTimeAndDate(dt);
 
     u32 seq = shared->arm7ToArm9.rtcSeq;
     shared->arm7ToArm9.rtcSeq = seq + 1; // odd = update in progress
-    shared->arm7ToArm9.rtcDateTime[0] = dt.date.year;
-    shared->arm7ToArm9.rtcDateTime[1] = dt.date.month;
-    shared->arm7ToArm9.rtcDateTime[2] = dt.date.monthDay;
-    shared->arm7ToArm9.rtcDateTime[3] = dt.date.weekDay & 0x07;
-    shared->arm7ToArm9.rtcDateTime[4] = dt.time.hour & 0x3F; // 24h BCD 00..23
-    shared->arm7ToArm9.rtcDateTime[5] = dt.time.minute;
-    shared->arm7ToArm9.rtcDateTime[6] = dt.time.second;
+    shared->arm7ToArm9.rtcDateTime[0] = arm7DecToBcd(dt[0] <= 99 ? dt[0] : 0);
+    shared->arm7ToArm9.rtcDateTime[1] = arm7DecToBcd((dt[1] >= 1 && dt[1] <= 12) ? dt[1] : 1);
+    shared->arm7ToArm9.rtcDateTime[2] = arm7DecToBcd((dt[2] >= 1 && dt[2] <= 31) ? dt[2] : 1);
+    shared->arm7ToArm9.rtcDateTime[3] = dt[3] % 7;
+    shared->arm7ToArm9.rtcDateTime[4] = arm7DecToBcd(dt[4] <= 23 ? dt[4] : 0);
+    shared->arm7ToArm9.rtcDateTime[5] = arm7DecToBcd(dt[5] <= 59 ? dt[5] : 0);
+    shared->arm7ToArm9.rtcDateTime[6] = arm7DecToBcd(dt[6] <= 59 ? dt[6] : 0);
     shared->arm7ToArm9.rtcValid = 1;
     shared->arm7ToArm9.rtcSeq = seq + 2; // even = stable snapshot
 }
@@ -168,7 +174,6 @@ static void initializeArm7()
 
     sio_setGpioSiIrq(false);
     sio_setGpioMode(RCNT0_L_MODE_GPIO);
-    rtc_init();
 
     if (isDSiMode())
     {
