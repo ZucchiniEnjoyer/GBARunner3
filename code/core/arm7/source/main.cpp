@@ -401,7 +401,9 @@ static void updateArm7SleepRequestedState()
     }
 
     // Ensure no SD/DLDI sector transfer is in flight before entering hardware sleep
-    if (sFsIpcService.IsBusy() || ipc_getArm9SyncBits() != ipc_getArm7SyncBits())
+    u32 ipcSync = REG_IPCSYNC;
+    bool fsSyncIdle = ((ipcSync >> IPCSYNC_LOCAL_DATA_SHIFT) & 0xF) == (ipcSync & IPCSYNC_REMOTE_DATA_MASK);
+    if (sFsIpcService.IsBusy() || !fsSyncIdle)
     {
         return;
     }
