@@ -28,6 +28,7 @@ static s16 sSoundBufferRight[SOUND_BUFFER_SIZE];
 
 static int sSoundBufferWritePtr;
 static u32 sSamplePosition;
+static bool sStarted = false;
 
 static void soundTimerIrq(u32 irqMask)
 {
@@ -122,6 +123,32 @@ void sndt_start(void)
     clearSoundBuffers();
     createEvent();
     startThread();
+    startTimers();
+    startSoundChannels();
+    sStarted = true;
+}
+
+void sndt_pause(void)
+{
+    if (!sStarted)
+        return;
+
+    u32 irq = RTOS_IRQ_TIMER(SOUND_TIMER_SAMPLERATE);
+    rtos_disableIrqMask(irq);
+    tmr_stop(SOUND_TIMER_SAMPLERATE);
+    tmr_stop(SOUND_TIMER_SAMPLE_COUNTER);
+    rtos_ackIrqMask(irq);
+    snd_stopChannel(SOUND_CHANNEL_LEFT);
+    snd_stopChannel(SOUND_CHANNEL_RIGHT);
+    clearSoundBuffers();
+}
+
+void sndt_resume(void)
+{
+    if (!sStarted)
+        return;
+
+    clearSoundBuffers();
     startTimers();
     startSoundChannels();
 }

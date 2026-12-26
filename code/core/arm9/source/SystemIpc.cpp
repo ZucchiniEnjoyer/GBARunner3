@@ -1,9 +1,20 @@
 #include "common.h"
+#include <string.h>
 #include <libtwl/ipc/ipcFifo.h>
 #include <libtwl/ipc/ipcFifoSystem.h>
+#include <libtwl/ipc/ipcSync.h>
+#include <libtwl/rtos/rtosIrq.h>
+#include <libtwl/sys/sysPower.h>
+#include "cp15.h"
+#include "GbaIoRegOffsets.h"
+#include "Emulator/IoRegisters.h"
+#include "VirtualMachine/VMDtcm.h"
 #include "SystemIpcCommand.h"
 #include "IpcChannels.h"
 #include "SystemIpc.h"
+
+[[gnu::section(".ewram.bss"), gnu::aligned(32)]]
+system_shared_t gSystemShared;
 
 static void sendSystemIpcMessage(SystemIpcCommand command, u32 data)
 {
@@ -11,6 +22,17 @@ static void sendSystemIpcMessage(SystemIpcCommand command, u32 data)
         (data << (IPC_FIFO_MSG_CHANNEL_BITS + 4)) |
         (command << IPC_FIFO_MSG_CHANNEL_BITS) |
         IPC_CHANNEL_SYSTEM);
+}
+
+void sysipc_init(void)
+{
+    memset(&gSystemShared, 0, sizeof(gSystemShared));
+    dc_flushRange(&gSystemShared, sizeof(gSystemShared));
+    dc_drainWriteBuffer();
+    sendSystemIpcMessage(SYSTEM_IPC_CMD_SETUP, ((u32)&gSystemShared) >> 5);
+    while (ipc_isRecvFifoEmpty());
+    ipc_recvWordDirect();
+    ipc_enableArm7Irq();
 }
 
 void sysipc_setTopBacklight(bool enabled)
@@ -25,4 +47,76 @@ void sysipc_setBottomBacklight(bool enabled)
     sendSystemIpcMessage(SYSTEM_IPC_CMD_SET_BOTTOM_BACKLIGHT, enabled ? 1 : 0);
     while (ipc_isRecvFifoEmpty());
     ipc_recvWordDirect();
+}
+
+static u32 enterSleep(u32 arm9SleepState, u16 gbaWakeKeyCnt)
+{
+    u32 savedIe = REG_IE;
+    u32 savedIme = REG_IME;
+    u16 savedPowCnt = REG_POWCNT;
+
+    // Power off LCDs while preserving 2D/3D engine state
+    REG_POWCNT = savedPowCnt & ~POWCNT_LCD_ENABLE;
+
+    // Only allow ARM7 IPC_SYNC interrupt to wake ARM9 from WFI
+    REG_IE = RTOS_IRQ_IPC_SYNC;
+    REG_IF = RTOS_IRQ_IPC_SYNC;
+    REG_IME = 1;
+
+    gSystemShared.arm9ToArm7.gbaWakeKeyCnt = gbaWakeKeyCnt;
+    gSystemShared.arm9ToArm7.arm9State = arm9SleepState;
+    dc_flushRange(&gSystemShared.arm9ToArm7, sizeof(gSystemShared.arm9ToArm7));
+    dc_drainWriteBuffer();
+
+    // Notify ARM7 via IPC FIFO so it wakes immediately even with LCD/VBlank stopped
+    while (ipc_isSendFifoFull());
+    sendSystemIpcMessage(SYSTEM_IPC_CMD_SLEEP_ACK, 0);
+
+    u32 wakeupIrqMask = 0;
+    while (true)
+    {
+        dc_invalidateLine(&gSystemShared.arm7ToArm9);
+        if (gSystemShared.arm7ToArm9.arm7Cmd == SLEEP_CMD_WAKE)
+        {
+            wakeupIrqMask = gSystemShared.arm7ToArm9.wakeupIrqMask;
+            break;
+        }
+        arm_waitForInterrupt();
+        REG_IF = RTOS_IRQ_IPC_SYNC;
+    }
+
+    REG_POWCNT = savedPowCnt;
+    REG_IF = RTOS_IRQ_IPC_SYNC;
+    REG_IE = savedIe;
+    REG_IME = savedIme;
+
+    gSystemShared.arm9ToArm7.gbaWakeKeyCnt = 0;
+    gSystemShared.arm9ToArm7.arm9State = ARM9_SLEEP_AWAKE;
+    dc_flushRange(&gSystemShared.arm9ToArm7, sizeof(gSystemShared.arm9ToArm7));
+    dc_drainWriteBuffer();
+
+    return wakeupIrqMask;
+}
+
+void sysipc_handleArm7IrqSleep(void)
+{
+    dc_invalidateLine(&gSystemShared.arm7ToArm9);
+    if (gSystemShared.arm7ToArm9.arm7Cmd == SLEEP_CMD_ENTER_LID)
+    {
+        enterSleep(ARM9_SLEEP_HALTED_LID, 0);
+    }
+}
+
+void sysipc_enterGbaStopSleep(void)
+{
+    u16 gbaIe = *(const u16*)&emu_ioRegisters[GBA_REG_OFFS_IE];
+    u16 gbaKeyCnt = *(const u16*)&emu_ioRegisters[GBA_REG_OFFS_KEYCNT];
+    u16 wakeKeyCnt = ((gbaIe & (1u << 12)) && (gbaKeyCnt & (1u << 14))) ? gbaKeyCnt : 0;
+
+    u32 wakeupIrqMask = enterSleep(ARM9_SLEEP_GBA_STOP, wakeKeyCnt);
+
+    if ((wakeupIrqMask & (1u << 12)) && (gbaIe & (1u << 12)))
+    {
+        vm_emulatedIfImeIe |= (1u << 12);
+    }
 }

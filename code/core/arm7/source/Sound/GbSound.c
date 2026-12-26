@@ -97,6 +97,8 @@ static const u8 sLfsr7Table[] =
 // static sound_emu_work_t sound_emu_work;
 
 static int sFrameSeqStep;
+static bool sInitialized = false;
+static u16 sPausedChannelsMask = 0;
 
 static int sChannelLengthCounter[4];
 static bool sChannelUseLen[4];
@@ -751,6 +753,49 @@ void gbs_init(void)
     rtos_ackIrqMask(irq);
     rtos_enableIrqMask(irq);
 
+    tmr_start(SOUND_TIMER_SEQUENCER);
+    sPausedChannelsMask = 0;
+    sInitialized = true;
+}
+
+void gbs_pause(void)
+{
+    if (!sInitialized)
+        return;
+
+    u32 irq = RTOS_IRQ_TIMER(SOUND_TIMER_SEQUENCER);
+    rtos_disableIrqMask(irq);
+    tmr_stop(SOUND_TIMER_SEQUENCER);
+    rtos_ackIrqMask(irq);
+
+    sPausedChannelsMask = 0;
+    for (u32 ch = 6; ch < 16; ++ch)
+    {
+        if (snd_isChannelPlaying(ch))
+        {
+            sPausedChannelsMask |= (1u << ch);
+            snd_stopChannel(ch);
+        }
+    }
+}
+
+void gbs_resume(void)
+{
+    if (!sInitialized)
+        return;
+
+    for (u32 ch = 6; ch < 16; ++ch)
+    {
+        if (sPausedChannelsMask & (1u << ch))
+        {
+            snd_startChannel(ch);
+        }
+    }
+    sPausedChannelsMask = 0;
+
+    u32 irq = RTOS_IRQ_TIMER(SOUND_TIMER_SEQUENCER);
+    rtos_ackIrqMask(irq);
+    rtos_enableIrqMask(irq);
     tmr_start(SOUND_TIMER_SEQUENCER);
 }
 

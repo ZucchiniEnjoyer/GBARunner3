@@ -5,6 +5,8 @@ extern "C" {
 #endif
 
 void gbs_init(void);
+void gbs_pause(void);
+void gbs_resume(void);
 void gbs_writeReg(u32 reg, u8 val);
 
 #ifdef __cplusplus

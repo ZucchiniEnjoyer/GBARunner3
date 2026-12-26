@@ -69,10 +69,8 @@ static inline void updateForVBlankChannelStop(void)
 
 static inline void updateArm7IrqForChannelStop(void)
 {
-    if (!(dma_state.dmaFlags & DMA_FLAG_SOUND_MASK))
-    {
-        vm_forcedIrqMask &= ~(1 << 16); // arm7 irq
-    }
+    // Keep RTOS_IRQ_IPC_SYNC permanently enabled in vm_forcedIrqMask so ARM7
+    // can always wake ARM9 for system events such as lid-close sleep.
 }
 
 static inline void triggerDmaIrqIfEnabled(int channel, u32 control)

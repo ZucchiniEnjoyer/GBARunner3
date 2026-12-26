@@ -62,9 +62,22 @@ arm_func memu_store8IoHi
     bx lr
 
 haltcnt:
+    tst r9, #0x80
+    bne haltcnt_stop
     cmp r9, #0
         mcreq p15, 0, r9, c7, c0, 4
     bx lr
+
+haltcnt_stop:
+#ifndef GBAR3_TEST
+    push {r0-r3, r12, lr}
+    ldr r12,= sysipc_enterGbaStopSleep
+    blx r12
+    pop {r0-r3, r12, lr}
+    b emu_updateIrqs
+#else
+    bx lr
+#endif
 
 arm_func memu_store8Pltt
     orr r9, r9, r9, lsl #8
