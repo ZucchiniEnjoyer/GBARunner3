@@ -2,6 +2,7 @@
 #include "DisplaySettings.h"
 #include "RunSettings.h"
 #include "GameSettings.h"
+#include "InputSettings.h"
 
 class AppSettings
 {
@@ -14,4 +15,7 @@ public:
 
     /// @brief Game related settings.
     GameSettings gameSettings;
+
+    /// @brief Input remapping and turbo settings.
+    InputSettings inputSettings;
 };

@@ -12,7 +12,9 @@ typedef struct
 {
     volatile u32 arm7Cmd;
     volatile u32 wakeupIrqMask;
-    u32 padding[6];
+    volatile u16 arm7KeyXy;
+    volatile u16 arm7Battery;
+    u32 padding[5];
 } __attribute__((aligned(32))) system_shared_arm7_to_arm9_t;
 
 typedef struct

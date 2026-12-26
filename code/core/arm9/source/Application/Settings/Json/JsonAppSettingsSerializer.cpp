@@ -36,6 +36,22 @@
 #define KEY_GAME_SETTINGS                           "gameSettings"
 #define KEY_GAME_SETTINGS_SAVE_TYPE                 "saveType"
 
+#define KEY_INPUT_SETTINGS                          "inputSettings"
+#define KEY_INPUT_SETTINGS_PRESET                   "preset"
+#define KEY_INPUT_SETTINGS_TURBO_SPEED              "turboSpeed"
+#define KEY_INPUT_SETTINGS_BTN_A                    "a"
+#define KEY_INPUT_SETTINGS_BTN_B                    "b"
+#define KEY_INPUT_SETTINGS_BTN_SELECT               "select"
+#define KEY_INPUT_SETTINGS_BTN_START                "start"
+#define KEY_INPUT_SETTINGS_BTN_RIGHT                "right"
+#define KEY_INPUT_SETTINGS_BTN_LEFT                 "left"
+#define KEY_INPUT_SETTINGS_BTN_UP                   "up"
+#define KEY_INPUT_SETTINGS_BTN_DOWN                 "down"
+#define KEY_INPUT_SETTINGS_BTN_R                    "r"
+#define KEY_INPUT_SETTINGS_BTN_L                    "l"
+#define KEY_INPUT_SETTINGS_BTN_X                    "x"
+#define KEY_INPUT_SETTINGS_BTN_Y                    "y"
+
 #define ENUM_STRING_GBA_SCREEN_TOP                  "top"
 #define ENUM_STRING_GBA_SCREEN_BOTTOM               "bottom"
 
@@ -257,11 +273,132 @@ static void readGameSettings(const JsonObjectConst& json, GameSettings& gameSett
     tryParseGbaSaveType(json[KEY_GAME_SETTINGS_SAVE_TYPE], gameSettings.saveType);
 }
 
+static bool tryParseGbaButtonAction(const char* actionString, GbaButtonAction& action)
+{
+    if (!actionString)
+        return false;
+
+    if (!strcasecmp(actionString, "none"))
+        action = GbaButtonAction::None;
+    else if (!strcasecmp(actionString, "a"))
+        action = GbaButtonAction::A;
+    else if (!strcasecmp(actionString, "b"))
+        action = GbaButtonAction::B;
+    else if (!strcasecmp(actionString, "select"))
+        action = GbaButtonAction::Select;
+    else if (!strcasecmp(actionString, "start"))
+        action = GbaButtonAction::Start;
+    else if (!strcasecmp(actionString, "right"))
+        action = GbaButtonAction::Right;
+    else if (!strcasecmp(actionString, "left"))
+        action = GbaButtonAction::Left;
+    else if (!strcasecmp(actionString, "up"))
+        action = GbaButtonAction::Up;
+    else if (!strcasecmp(actionString, "down"))
+        action = GbaButtonAction::Down;
+    else if (!strcasecmp(actionString, "r"))
+        action = GbaButtonAction::R;
+    else if (!strcasecmp(actionString, "l"))
+        action = GbaButtonAction::L;
+    else if (!strcasecmp(actionString, "turboA"))
+        action = GbaButtonAction::TurboA;
+    else if (!strcasecmp(actionString, "turboB"))
+        action = GbaButtonAction::TurboB;
+    else if (!strcasecmp(actionString, "turboSelect"))
+        action = GbaButtonAction::TurboSelect;
+    else if (!strcasecmp(actionString, "turboStart"))
+        action = GbaButtonAction::TurboStart;
+    else if (!strcasecmp(actionString, "turboRight"))
+        action = GbaButtonAction::TurboRight;
+    else if (!strcasecmp(actionString, "turboLeft"))
+        action = GbaButtonAction::TurboLeft;
+    else if (!strcasecmp(actionString, "turboUp"))
+        action = GbaButtonAction::TurboUp;
+    else if (!strcasecmp(actionString, "turboDown"))
+        action = GbaButtonAction::TurboDown;
+    else if (!strcasecmp(actionString, "turboR"))
+        action = GbaButtonAction::TurboR;
+    else if (!strcasecmp(actionString, "turboL"))
+        action = GbaButtonAction::TurboL;
+    else
+        return false;
+
+    return true;
+}
+
+static void resetInputButtonMap(InputSettings& inputSettings)
+{
+    InputSettings defaults;
+    for (u32 i = 0; i < DS_BTN_COUNT; ++i)
+    {
+        inputSettings.buttonMap[i] = defaults.buttonMap[i];
+    }
+}
+
+static void applyInputPreset(const char* presetString, InputSettings& inputSettings)
+{
+    if (!presetString)
+        return;
+
+    if (!strcasecmp(presetString, "default"))
+    {
+        resetInputButtonMap(inputSettings);
+    }
+    else if (!strcasecmp(presetString, "snes"))
+    {
+        resetInputButtonMap(inputSettings);
+        inputSettings.buttonMap[DS_BTN_B] = GbaButtonAction::A;
+        inputSettings.buttonMap[DS_BTN_Y] = GbaButtonAction::B;
+        inputSettings.buttonMap[DS_BTN_A] = GbaButtonAction::A;
+        inputSettings.buttonMap[DS_BTN_X] = GbaButtonAction::B;
+    }
+    else if (!strcasecmp(presetString, "xyShoulder"))
+    {
+        resetInputButtonMap(inputSettings);
+        inputSettings.buttonMap[DS_BTN_X] = GbaButtonAction::L;
+        inputSettings.buttonMap[DS_BTN_Y] = GbaButtonAction::R;
+    }
+    else if (!strcasecmp(presetString, "xyTurbo"))
+    {
+        resetInputButtonMap(inputSettings);
+        inputSettings.buttonMap[DS_BTN_X] = GbaButtonAction::TurboA;
+        inputSettings.buttonMap[DS_BTN_Y] = GbaButtonAction::TurboB;
+    }
+}
+
+static void readInputSettings(const JsonObjectConst& json, InputSettings& inputSettings)
+{
+    if (json.isNull())
+        return;
+
+    applyInputPreset(json[KEY_INPUT_SETTINGS_PRESET], inputSettings);
+
+    tryParseGbaButtonAction(json[KEY_INPUT_SETTINGS_BTN_A], inputSettings.buttonMap[DS_BTN_A]);
+    tryParseGbaButtonAction(json[KEY_INPUT_SETTINGS_BTN_B], inputSettings.buttonMap[DS_BTN_B]);
+    tryParseGbaButtonAction(json[KEY_INPUT_SETTINGS_BTN_SELECT], inputSettings.buttonMap[DS_BTN_SELECT]);
+    tryParseGbaButtonAction(json[KEY_INPUT_SETTINGS_BTN_START], inputSettings.buttonMap[DS_BTN_START]);
+    tryParseGbaButtonAction(json[KEY_INPUT_SETTINGS_BTN_RIGHT], inputSettings.buttonMap[DS_BTN_RIGHT]);
+    tryParseGbaButtonAction(json[KEY_INPUT_SETTINGS_BTN_LEFT], inputSettings.buttonMap[DS_BTN_LEFT]);
+    tryParseGbaButtonAction(json[KEY_INPUT_SETTINGS_BTN_UP], inputSettings.buttonMap[DS_BTN_UP]);
+    tryParseGbaButtonAction(json[KEY_INPUT_SETTINGS_BTN_DOWN], inputSettings.buttonMap[DS_BTN_DOWN]);
+    tryParseGbaButtonAction(json[KEY_INPUT_SETTINGS_BTN_R], inputSettings.buttonMap[DS_BTN_R]);
+    tryParseGbaButtonAction(json[KEY_INPUT_SETTINGS_BTN_L], inputSettings.buttonMap[DS_BTN_L]);
+    tryParseGbaButtonAction(json[KEY_INPUT_SETTINGS_BTN_X], inputSettings.buttonMap[DS_BTN_X]);
+    tryParseGbaButtonAction(json[KEY_INPUT_SETTINGS_BTN_Y], inputSettings.buttonMap[DS_BTN_Y]);
+
+    if (json[KEY_INPUT_SETTINGS_TURBO_SPEED].is<int>())
+    {
+        inputSettings.turboSpeed = std::clamp(json[KEY_INPUT_SETTINGS_TURBO_SPEED].as<int>(),
+            INPUT_SETTINGS_TURBO_SPEED_MIN, INPUT_SETTINGS_TURBO_SPEED_MAX);
+    }
+}
+
 static void readJson(const JsonDocument& json, AppSettings& appSettings)
 {
     readDisplaySettings(json[KEY_DISPLAY_SETTINGS], appSettings.displaySettings);
     readRunSettings(json[KEY_RUN_SETTINGS], appSettings.runSettings);
     readGameSettings(json[KEY_GAME_SETTINGS], appSettings.gameSettings);
+    readInputSettings(json[KEY_INPUT_SETTINGS], appSettings.inputSettings);
 }
 
 bool JsonAppSettingsSerializer::TryDeserialize(const TCHAR* filePath, AppSettings& appSettings)

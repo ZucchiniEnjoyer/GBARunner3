@@ -9,6 +9,7 @@
 #include "GbaIoRegOffsets.h"
 #include "Emulator/IoRegisters.h"
 #include "VirtualMachine/VMDtcm.h"
+#include "Application/InputMapper.h"
 #include "SystemIpcCommand.h"
 #include "IpcChannels.h"
 #include "SystemIpc.h"
@@ -27,6 +28,7 @@ static void sendSystemIpcMessage(SystemIpcCommand command, u32 data)
 void sysipc_init(void)
 {
     memset(&gSystemShared, 0, sizeof(gSystemShared));
+    gSystemShared.arm7ToArm9.arm7KeyXy = 0x00FF;
     dc_flushRange(&gSystemShared, sizeof(gSystemShared));
     dc_drainWriteBuffer();
     sendSystemIpcMessage(SYSTEM_IPC_CMD_SETUP, ((u32)&gSystemShared) >> 5);
@@ -111,7 +113,9 @@ void sysipc_enterGbaStopSleep(void)
 {
     u16 gbaIe = *(const u16*)&emu_ioRegisters[GBA_REG_OFFS_IE];
     u16 gbaKeyCnt = *(const u16*)&emu_ioRegisters[GBA_REG_OFFS_KEYCNT];
-    u16 wakeKeyCnt = ((gbaIe & (1u << 12)) && (gbaKeyCnt & (1u << 14))) ? gbaKeyCnt : 0;
+    u16 wakeKeyCnt = ((gbaIe & (1u << 12)) && (gbaKeyCnt & (1u << 14)))
+        ? input_translateGbaKeyCntToDs(gbaKeyCnt)
+        : 0;
 
     u32 wakeupIrqMask = enterSleep(ARM9_SLEEP_GBA_STOP, wakeKeyCnt);
 

@@ -30,6 +30,30 @@ updateDisplayCaptureVramD:
 checkSaveWrite:
     str r13, jumpToCaptureUpdate
 
+#ifndef GBAR3_TEST
+    // Refresh ARM7 KEYXY (X, Y, Touch, Lid) and advance frame/turbo state
+    ldr r13,= gSystemShared
+    mcr p15, 0, r13, c7, c6, 1 // invalidate arm7ToArm9 cache line
+    ldrh lr, [r13, #8]         // offsetof(system_shared_arm7_to_arm9_t, arm7KeyXy)
+    ldr r13,= emu_inputState
+    strh lr, [r13, #2]         // emu_arm7KeyXy
+
+    ldr lr, [r13, #4]          // emu_frameCounter
+    add lr, lr, #1
+    str lr, [r13, #4]
+
+    ldr lr, [r13, #12]         // emu_turboCounter
+    subs lr, lr, #1
+    strgt lr, [r13, #12]
+    bgt 1f
+    ldr lr, [r13, #8]          // emu_turboHalfPeriod
+    str lr, [r13, #12]
+    ldrb lr, [r13, #1]         // emu_turboActiveNow
+    eor lr, lr, #1
+    strb lr, [r13, #1]
+1:
+#endif
+
     // This is replaced by a nop when no vblank dma is in use
 .global emu_vblankDmaJumpInstruction
 emu_vblankDmaJumpInstruction:
