@@ -37,6 +37,7 @@
 #include "MemoryProtectionUnit.h"
 #include "MemoryEmulator/RomDefs.h"
 #include "Application/GbaDisplayConfigurationService.h"
+#include "Application/InputMapper.h"
 #include "SystemIpc.h"
 #include "Application/GbaBorderService.h"
 #include "Application/SplashScreen.h"
@@ -539,6 +540,7 @@ extern "C" void gbaRunnerMain(int argc, char* argv[])
     setupEWramDataCache();
     setupArm9Clock();
     sysipc_init();
+    input_applySettings(gAppSettingsService.GetAppSettings().inputSettings);
 
     rtos_setIrqMask(RTOS_IRQ_VBLANK | RTOS_IRQ_IPC_SYNC);
     rtos_ackIrqMask(~0u);

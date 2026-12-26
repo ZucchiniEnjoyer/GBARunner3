@@ -475,6 +475,12 @@ static void updateArm7ExitRequestedState()
 
 static void updateArm7()
 {
+    system_shared_t* shared = sSystemIpcService.GetSystemShared();
+    if (shared)
+    {
+        shared->arm7ToArm9.arm7KeyXy = ARM7_REG_KEYXY;
+    }
+
     switch (sState)
     {
         case Arm7State::Idle:

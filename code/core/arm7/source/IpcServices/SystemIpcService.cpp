@@ -35,6 +35,7 @@ void SystemIpcService::HandleMessage(u32 data)
         case SYSTEM_IPC_CMD_SETUP:
         {
             _systemShared = reinterpret_cast<system_shared_t*>((data >> 4) << 5);
+            _systemShared->arm7ToArm9.arm7KeyXy = *(vu16*)0x04000136;
             SendResponseMessage(0);
             break;
         }
