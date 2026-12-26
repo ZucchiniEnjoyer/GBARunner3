@@ -280,13 +280,28 @@ static void performHardwareSleep(system_shared_t* shared)
     else
     {
         u16 wakeKeyCnt = shared->arm9ToArm7.gbaWakeKeyCnt;
-        ARM7_REG_KEYCNT = wakeKeyCnt;
-        // Wake on either the GBA game's KEYCNT combo or opening the lid
-        u32 wakeIrqMask = RTOS_IRQ_PMIC;
+        u32 wakeIrqMask = 0;
+
         if (wakeKeyCnt & (1u << 14))
         {
+            ARM7_REG_KEYCNT = wakeKeyCnt;
             wakeIrqMask |= RTOS_IRQ_KEYS;
         }
+        else
+        {
+            // Fallback if a game enters Stop without KEYCNT IRQ enabled:
+            // allow any button press (OR mode) so the console cannot soft-lock.
+            ARM7_REG_KEYCNT = (1u << 14) | 0x03FF;
+            wakeIrqMask |= RTOS_IRQ_KEYS;
+        }
+
+        // Only arm RTOS_IRQ_PMIC (lid unfolding) when the lid is actually closed,
+        // because RTOS_IRQ_PMIC asserts immediately while the lid is open.
+        if (isLidClosed())
+        {
+            wakeIrqMask |= RTOS_IRQ_PMIC;
+        }
+
         REG_IE = wakeIrqMask;
         if (isDSiMode())
         {
