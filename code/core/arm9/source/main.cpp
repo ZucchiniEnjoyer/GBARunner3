@@ -193,7 +193,9 @@ static void loadGbaRom(const char* romPath)
     UINT br;
     memset(&gFile, 0, sizeof(gFile));
     f_open(&gFile, romPath, FA_OPEN_EXISTING | FA_READ);
-    sdc_init();
+    const auto& runSettings = gAppSettingsService.GetAppSettings().runSettings;
+    bool useExtendedDsiCache = Environment::HasExtendedDsiRam() && runSettings.useDsiExtendedRamCache;
+    sdc_init(useExtendedDsiCache);
     f_read(&gFile, &gRomHeader, sizeof(GbaHeader), &br);
     f_lseek(&gFile, ROM_LINEAR_GBA_ADDRESS - 0x08000000);
     f_read(&gFile, (void*)ROM_LINEAR_DS_ADDRESS, ROM_LINEAR_SIZE, &br);
@@ -455,6 +457,10 @@ extern "C" void gbaRunnerMain(int argc, char* argv[])
     REG_GXSTAT = 0; // gx fifo irqs must be off
 
     Environment::Initialize();
+    if (Environment::HasExtendedDsiRam())
+    {
+        enableExtendedDsiMemoryProtection();
+    }
     setupLogger();
 
     mem_setMainMemoryPriority(EXMEMCNT_MAIN_MEM_PRIO_ARM7);
@@ -495,6 +501,10 @@ extern "C" void gbaRunnerMain(int argc, char* argv[])
     loadGameSpecificSettings();
     handleSave(romPath);
     SelfModifyingPatches().ApplyPatches(gAppSettingsService.GetAppSettings().runSettings);
+    if (gAppSettingsService.GetAppSettings().runSettings.preloadRomToDsiRam)
+    {
+        sdc_preloadRom();
+    }
 
     waitSplashScreenAnimation();
     stopSplashScreenAnimation();

@@ -58,7 +58,7 @@ u32 jit_getJitBitsOffset(const void* ptr)
 
 void* jit_findBlockStart(const void* ptr)
 {
-    if ((u32)ptr >= (u32)sdc_cache && (u32)ptr < (u32)sdc_cache[SDC_BLOCK_COUNT])
+    if ((u32)ptr >= (u32)sdc_getCacheStart() && (u32)ptr < (u32)sdc_getCacheEnd())
     {
         // sd cache
         return (void*)((u32)ptr & ~SDC_BLOCK_MASK);
@@ -74,7 +74,7 @@ void* jit_findBlockStart(const void* ptr)
 
 void* jit_findBlockEnd(const void* ptr)
 {
-    if ((u32)ptr >= (u32)sdc_cache && (u32)ptr < (u32)sdc_cache[SDC_BLOCK_COUNT])
+    if ((u32)ptr >= (u32)sdc_getCacheStart() && (u32)ptr < (u32)sdc_getCacheEnd())
     {
         // sd cache
         return (void*)(((u32)ptr & ~SDC_BLOCK_MASK) + SDC_BLOCK_SIZE);

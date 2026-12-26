@@ -27,6 +27,13 @@ void Environment::Initialize()
     if (((*(vu32*)0x04004000) & 3) == 1)
     {
         _flags |= ENVIRONMENT_FLAGS_DSI_MODE;
+
+        // REG_SCFG_EXT bits [15:14]: 0/1 = 4MB, 2 = 16MB, 3 = 32MB (debug)
+        u32 scfgExt = *(vu32*)0x04004008;
+        if (((scfgExt >> 14) & 3u) >= 2u)
+        {
+            _flags |= ENVIRONMENT_FLAGS_DSI_16MB_RAM;
+        }
     }
     else
     {

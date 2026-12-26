@@ -37,4 +37,10 @@ public:
 
     /// @brief Specifies whether the bios boot animation should be skipped.
     bool16 skipBiosIntro = false;
+
+    /// @brief Specifies whether DSi 16MB extended RAM should be used for an expanded 10MB SD cache.
+    bool16 useDsiExtendedRamCache = true;
+
+    /// @brief Specifies whether ROM blocks should be sequentially preloaded into the DSi extended SD cache at startup.
+    bool16 preloadRomToDsiRam = true;
 };
