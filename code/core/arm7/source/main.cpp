@@ -2,6 +2,7 @@
 #include <libtwl/ipc/ipcFifoSystem.h>
 #include <libtwl/ipc/ipcSync.h>
 #include <libtwl/sys/sysPower.h>
+#include <libtwl/sys/swi.h>
 #include <libtwl/mem/memSwap.h>
 #include <libtwl/rtos/rtosIrq.h>
 #include <libtwl/rtos/rtosThread.h>
@@ -17,9 +18,29 @@
 #include "IpcServices/SystemIpcService.h"
 #include "IpcServices/GbaSaveIpcService.h"
 #include "Arm7State.h"
+#include "BiosSwi.h"
 #include "ExitMode.h"
 #include "FramerateAdjustment.h"
+#include "Sound/GbaSound7.h"
+#include "Sound/GbSound.h"
+#include "Sound/SoundThread.h"
+#include "SystemShared.h"
 #include "mmc/tmio.h"
+
+#define ARM7_REG_KEYCNT                 (*(vu16*)0x04000132)
+#define ARM7_REG_KEYXY                  (*(vu16*)0x04000136)
+#define ARM7_REG_SNDEXCNT               (*(vu16*)0x04004700)
+#define SNDEXCNT_MUTE_BIT               (1u << 14)
+
+#define LID_SLEEP_DEBOUNCE_FRAMES       10
+#define SLEEP_SAVE_FLUSH_TIMEOUT_FRAMES 120
+#define SLEEP_WAKE_STABILIZE_LOOPS      838000
+
+enum class SleepSource
+{
+    Lid,
+    GbaStop
+};
 
 static FsIpcService sFsIpcService;
 static GbaSoundIpcService sGbaSoundIpcService;
@@ -29,6 +50,9 @@ static rtos_event_t sVBlankEvent;
 static volatile u8 sMcuIrqFlag = false;
 static Arm7State sState;
 static ExitMode sExitMode;
+static SleepSource sSleepSource;
+static u32 sLidClosedFrames = 0;
+static u32 sSaveFlushWaitFrames = 0;
 
 static void vblankIrq(u32 irqMask)
 {
@@ -71,8 +95,23 @@ static void notifyArm7Ready()
     ipc_setArm7SyncBits(7);
 }
 
+static void signalSleepAck(void)
+{
+    rtos_signalEvent(&sVBlankEvent);
+}
+
+static void signalFsIdle(void)
+{
+    if (sState == Arm7State::SleepRequested)
+    {
+        rtos_signalEvent(&sVBlankEvent);
+    }
+}
+
 static void initializeIpcServices()
 {
+    sFsIpcService.SetIdleCallback(signalFsIdle);
+    sSystemIpcService.SetSleepAckCallback(signalSleepAck);
     sFsIpcService.Start();
     sGbaSoundIpcService.Start();
     sSystemIpcService.Start();
@@ -81,7 +120,6 @@ static void initializeIpcServices()
 
 static void initializeVBlankIrq()
 {
-    rtos_createEvent(&sVBlankEvent);
     rtos_setIrqFunc(RTOS_IRQ_VBLANK, vblankIrq);
     rtos_enableIrqMask(RTOS_IRQ_VBLANK);
     gfx_setVBlankIrqEnabled(true);
@@ -113,6 +151,7 @@ static void initializeArm7()
         TMIO_init();
     }
     
+    rtos_createEvent(&sVBlankEvent);
     initializeIpcServices();
 
     snd_setMasterVolume(127);
@@ -132,6 +171,244 @@ static void initializeArm7()
     notifyArm7Ready();
 }
 
+static inline bool isLidClosed(void)
+{
+    return (ARM7_REG_KEYXY & (1u << 7)) != 0;
+}
+
+static void sleepWakeIrq(u32 irqMask)
+{
+    // Mask all wake IRQs immediately so level-triggered IRQ_KEYS
+    // cannot re-enter in an interrupt storm while buttons remain held.
+    REG_IE = 0;
+}
+
+static void checkSleepTriggers(void)
+{
+    system_shared_t* shared = sSystemIpcService.GetSystemShared();
+    if (!shared)
+        return;
+
+    if (shared->arm9ToArm7.arm9State == ARM9_SLEEP_GBA_STOP)
+    {
+        sSleepSource = SleepSource::GbaStop;
+        sSaveFlushWaitFrames = 0;
+        sState = Arm7State::SleepRequested;
+        return;
+    }
+
+    if (isLidClosed())
+    {
+        if (sLidClosedFrames < LID_SLEEP_DEBOUNCE_FRAMES)
+        {
+            ++sLidClosedFrames;
+        }
+        if (sLidClosedFrames >= LID_SLEEP_DEBOUNCE_FRAMES)
+        {
+            sSleepSource = SleepSource::Lid;
+            sSaveFlushWaitFrames = 0;
+            sState = Arm7State::SleepRequested;
+        }
+    }
+    else
+    {
+        sLidClosedFrames = 0;
+    }
+}
+
+static void performHardwareSleep(system_shared_t* shared)
+{
+    // 1. Pause framerate adjustment and sound playback cleanly (no pops/hiss/desync)
+    fps_stopFramerateAdjustment();
+    gbas_setPaused(true);
+    sndt_pause();
+    gbs_pause();
+
+    u32 savedSoundCnt = REG_SOUNDCNT;
+    REG_SOUNDCNT = 0;
+
+    u16 savedSndExCnt = 0;
+    if (isDSiMode())
+    {
+        savedSndExCnt = ARM7_REG_SNDEXCNT;
+        ARM7_REG_SNDEXCNT = savedSndExCnt | SNDEXCNT_MUTE_BIT;
+    }
+
+    swi_changeSoundBias(0, 0x80);
+
+    // 2. Enter true DS/DSi hardware sleep (SWI 0x07 -> HALTCNT = 0xC0)
+    u32 savedCpsr = rtos_disableIrqs();
+    u32 savedIme = REG_IME;
+    REG_IME = 0;
+
+    u32 savedIe = REG_IE;
+    u32 savedIe2 = isDSiMode() ? REG_IE2 : 0;
+    u16 savedKeyCnt = ARM7_REG_KEYCNT;
+
+    u8 savedPmicCtrl = pmic_readRegister(PMIC_REG_CONTROL);
+    pmic_writeRegister(PMIC_REG_CONTROL, PMIC_CONTROL_POWER_LED_BLINK_SLOW);
+    sys_setSoundPower(false);
+
+    rtos_setIrqFunc(RTOS_IRQ_PMIC | RTOS_IRQ_KEYS, sleepWakeIrq);
+
+    REG_IF = ~0u;
+    if (isDSiMode())
+    {
+        REG_IF2 = ~0u;
+    }
+
+    bool shouldSleep = true;
+    if (sSleepSource == SleepSource::Lid)
+    {
+        REG_IE = RTOS_IRQ_PMIC;
+        if (isDSiMode())
+        {
+            REG_IE2 = 0;
+        }
+
+        // Guard against the lid reopening during the ~8ms sound ramp-down
+        if (!isLidClosed())
+        {
+            shouldSleep = false;
+        }
+    }
+    else
+    {
+        u16 wakeKeyCnt = shared->arm9ToArm7.gbaWakeKeyCnt;
+        ARM7_REG_KEYCNT = wakeKeyCnt;
+        // Wake on either the GBA game's KEYCNT combo or opening the lid
+        u32 wakeIrqMask = RTOS_IRQ_PMIC;
+        if (wakeKeyCnt & (1u << 14))
+        {
+            wakeIrqMask |= RTOS_IRQ_KEYS;
+        }
+        REG_IE = wakeIrqMask;
+        if (isDSiMode())
+        {
+            REG_IE2 = 0;
+        }
+    }
+
+    if (shouldSleep)
+    {
+        REG_IME = 1;
+        rtos_enableIrqs();
+        swi_sleep();
+        rtos_disableIrqs();
+        REG_IME = 0;
+
+        // Allow power rails, LCD, and audio hardware to stabilize (~100ms)
+        swi_waitByLoop(SLEEP_WAKE_STABILIZE_LOOPS);
+    }
+
+    rtos_setIrqFunc(RTOS_IRQ_PMIC | RTOS_IRQ_KEYS, nullptr);
+    ARM7_REG_KEYCNT = savedKeyCnt;
+    REG_IF = ~0u;
+    if (isDSiMode())
+    {
+        REG_IF2 = ~0u;
+    }
+
+    // Re-enable sound circuit and restore exact original backlight, amplifier, and LED state
+    sys_setSoundPower(true);
+    pmic_writeRegister(PMIC_REG_CONTROL, savedPmicCtrl);
+    REG_IE = savedIe;
+    if (isDSiMode())
+    {
+        REG_IE2 = savedIe2;
+    }
+    REG_IME = savedIme;
+    rtos_restoreIrqs(savedCpsr);
+
+    // 3. Restore sound in reverse order
+    swi_changeSoundBias(1, 0x80);
+    if (isDSiMode())
+    {
+        ARM7_REG_SNDEXCNT = savedSndExCnt;
+    }
+    REG_SOUNDCNT = savedSoundCnt;
+
+    gbs_resume();
+    sndt_resume();
+    gbas_setPaused(false);
+
+    // 4. Wake ARM9 (re-enables POWCNT_LCD so VCOUNT resumes) before restarting framerate adjustment
+    shared->arm7ToArm9.wakeupIrqMask = (sSleepSource == SleepSource::GbaStop) ? (1u << 12) : 0u;
+    shared->arm7ToArm9.arm7Cmd = SLEEP_CMD_WAKE;
+    ipc_triggerArm7Irq();
+
+    while (shared->arm9ToArm7.arm9State != ARM9_SLEEP_AWAKE)
+    {
+        ipc_triggerArm7Irq();
+        swi_waitByLoop(1000);
+    }
+
+    shared->arm7ToArm9.wakeupIrqMask = 0;
+    shared->arm7ToArm9.arm7Cmd = SLEEP_CMD_NONE;
+
+    fps_startFramerateAdjustment();
+
+    sLidClosedFrames = 0;
+    sState = Arm7State::Idle;
+}
+
+static void updateArm7SleepRequestedState()
+{
+    system_shared_t* shared = sSystemIpcService.GetSystemShared();
+    if (!shared)
+    {
+        sState = Arm7State::Idle;
+        return;
+    }
+
+    if (sSleepSource == SleepSource::Lid)
+    {
+        if (!isLidClosed() && shared->arm9ToArm7.arm9State == ARM9_SLEEP_AWAKE)
+        {
+            shared->arm7ToArm9.arm7Cmd = SLEEP_CMD_NONE;
+            sLidClosedFrames = 0;
+            sState = Arm7State::Idle;
+            return;
+        }
+
+        if (shared->arm9ToArm7.arm9State == ARM9_SLEEP_AWAKE)
+        {
+            if (!sGbaSaveIpcService.FlushSaveIfDirty() &&
+                sSaveFlushWaitFrames < SLEEP_SAVE_FLUSH_TIMEOUT_FRAMES)
+            {
+                ++sSaveFlushWaitFrames;
+                return;
+            }
+
+            shared->arm7ToArm9.arm7Cmd = SLEEP_CMD_ENTER_LID;
+            ipc_triggerArm7Irq();
+            return;
+        }
+
+        if (shared->arm9ToArm7.arm9State != ARM9_SLEEP_HALTED_LID)
+        {
+            ipc_triggerArm7Irq();
+            return;
+        }
+    }
+    else
+    {
+        if (shared->arm9ToArm7.arm9State != ARM9_SLEEP_GBA_STOP)
+        {
+            sState = Arm7State::Idle;
+            return;
+        }
+    }
+
+    // Ensure no SD/DLDI sector transfer is in flight before entering hardware sleep
+    if (sFsIpcService.IsBusy() || ipc_getArm9SyncBits() != ipc_getArm7SyncBits())
+    {
+        return;
+    }
+
+    performHardwareSleep(shared);
+}
+
 static void updateArm7IdleState()
 {
     checkMcuIrq();
@@ -140,7 +417,10 @@ static void updateArm7IdleState()
     if (sState == Arm7State::ExitRequested)
     {
         snd_setMasterVolume(0); // mute sound
+        return;
     }
+
+    checkSleepTriggers();
 }
 
 static bool performExit(ExitMode exitMode)
@@ -178,6 +458,11 @@ static void updateArm7()
         case Arm7State::Idle:
         {
             updateArm7IdleState();
+            break;
+        }
+        case Arm7State::SleepRequested:
+        {
+            updateArm7SleepRequestedState();
             break;
         }
         case Arm7State::ExitRequested:

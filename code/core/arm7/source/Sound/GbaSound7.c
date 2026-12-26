@@ -92,6 +92,11 @@ void gbas_setSoundCntHHi(u8 value)
     ((u8*)&sSoundCntH)[1] = value & 0x77;
 }
 
+void gbas_setPaused(bool paused)
+{
+    sPaused = paused;
+}
+
 void gbas_updateMixer(s16* outLeft, s16* outRight)
 {
     s16 finalLeft = 0;

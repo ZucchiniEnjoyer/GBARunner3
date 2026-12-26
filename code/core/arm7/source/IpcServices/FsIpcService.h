@@ -6,6 +6,8 @@
 class FsIpcService : public ThreadIpcService
 {
     u32 _threadStack[128];
+    volatile bool _busy = false;
+    void (*_idleCallback)(void) = nullptr;
 
     void SetupDldi(const fs_ipc_cmd_t* cmd) const;
     void DldiReadSectors(const fs_ipc_cmd_t* cmd) const;
@@ -19,4 +21,7 @@ public:
 
     void Start() override;
     void HandleMessage(u32 data) override;
+
+    bool IsBusy() const { return _busy; }
+    void SetIdleCallback(void (*callback)(void)) { _idleCallback = callback; }
 };

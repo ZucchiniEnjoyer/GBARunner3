@@ -16,6 +16,7 @@ void FsIpcService::Start()
 
 void FsIpcService::HandleMessage(u32 data)
 {
+    _busy = true;
     auto cmd = reinterpret_cast<const fs_ipc_cmd_t*>(data << 2);
     switch (cmd->cmd)
     {
@@ -44,6 +45,11 @@ void FsIpcService::HandleMessage(u32 data)
             DsiSdWriteSectors(cmd);
             break;
         }
+    }
+    _busy = false;
+    if (_idleCallback)
+    {
+        _idleCallback();
     }
 }
 
