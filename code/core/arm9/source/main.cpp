@@ -27,6 +27,7 @@
 #include "JitPatcher/JitCommon.h"
 #include "JitPatcher/JitArm.h"
 #include "Peripherals/Sound/GbaSound9.h"
+#include "Peripherals/Gpio/RomGpio.h"
 #include "Patches/HarvestMoonPatches.h"
 #include "Patches/BadMixerPatch.h"
 #include "Application/Settings/AppSettingsService.h"
@@ -228,19 +229,20 @@ static void disableSramWrites(void)
     memu_setStore32Handler(0xF, memu_store32Undefined);
 }
 
-static void handleSave(const char* savePath)
+static bool handleSave(const char* savePath)
 {
+    bool rtcTagFound = false;
     const auto& gameSettings = gAppSettingsService.GetAppSettings().gameSettings;
     if (gameSettings.saveType == GbaSaveType::None)
     {
         gLogger->Log(LogLevel::Debug, "Save Type: None\n");
         disableSramReads();
         disableSramWrites();
-        return;
+        return false;
     }
 
     u32 tagRomAddress;
-    const SaveTypeInfo* saveTypeInfo = SaveTagScanner().FindSaveTag(&gFile, &sdc_cache[0][0], tagRomAddress);
+    const SaveTypeInfo* saveTypeInfo = SaveTagScanner().FindSaveTag(&gFile, &sdc_cache[0][0], tagRomAddress, &rtcTagFound);
     
     if (saveTypeInfo)
     {
@@ -265,6 +267,7 @@ static void handleSave(const char* savePath)
     }
 
     sav_initializeSave(saveTypeInfo, savePath);
+    return rtcTagFound;
 }
 
 extern "C" void logAddress(u32 address)
@@ -500,7 +503,8 @@ extern "C" void gbaRunnerMain(int argc, char* argv[])
         romExtension[4] = '\0';
     }
     loadGameSpecificSettings();
-    handleSave(romPath);
+    bool rtcTagFound = handleSave(romPath);
+    gpio_initRtc(gAppSettingsService.GetAppSettings().gameSettings.rtc, gRomHeader.gameCode, rtcTagFound);
     SelfModifyingPatches().ApplyPatches(gAppSettingsService.GetAppSettings().runSettings);
     if (gAppSettingsService.GetAppSettings().runSettings.preloadRomToDsiRam)
     {

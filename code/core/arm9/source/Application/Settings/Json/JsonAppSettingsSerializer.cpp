@@ -35,6 +35,7 @@
 
 #define KEY_GAME_SETTINGS                           "gameSettings"
 #define KEY_GAME_SETTINGS_SAVE_TYPE                 "saveType"
+#define KEY_GAME_SETTINGS_RTC                       "rtc"
 
 #define KEY_INPUT_SETTINGS                          "inputSettings"
 #define KEY_INPUT_SETTINGS_PRESET                   "preset"
@@ -74,6 +75,10 @@
 
 #define ENUM_STRING_GBA_SAVE_TYPE_AUTO              "auto"
 #define ENUM_STRING_GBA_SAVE_TYPE_NONE              "none"
+
+#define ENUM_STRING_GBA_RTC_AUTO                    "auto"
+#define ENUM_STRING_GBA_RTC_ENABLED                 "enabled"
+#define ENUM_STRING_GBA_RTC_DISABLED                "disabled"
 
 static bool tryParseGbaScreen(const char* gbaScreenString, GbaScreen& gbaScreen)
 {
@@ -151,6 +156,23 @@ static bool tryParseGbaSaveType(const char* gbaSaveTypeString, GbaSaveType& gbaS
         gbaSaveType = GbaSaveType::Auto;
     else if (!strcasecmp(gbaSaveTypeString, ENUM_STRING_GBA_SAVE_TYPE_NONE))
         gbaSaveType = GbaSaveType::None;
+    else
+        return false;
+
+    return true;
+}
+
+static bool tryParseGbaRtcSetting(const char* rtcString, GbaRtcSetting& rtcSetting)
+{
+    if (!rtcString)
+        return false;
+
+    if (!strcasecmp(rtcString, ENUM_STRING_GBA_RTC_AUTO))
+        rtcSetting = GbaRtcSetting::Auto;
+    else if (!strcasecmp(rtcString, ENUM_STRING_GBA_RTC_ENABLED))
+        rtcSetting = GbaRtcSetting::Enabled;
+    else if (!strcasecmp(rtcString, ENUM_STRING_GBA_RTC_DISABLED))
+        rtcSetting = GbaRtcSetting::Disabled;
     else
         return false;
 
@@ -271,6 +293,7 @@ static void readGameSettings(const JsonObjectConst& json, GameSettings& gameSett
         return;
 
     tryParseGbaSaveType(json[KEY_GAME_SETTINGS_SAVE_TYPE], gameSettings.saveType);
+    tryParseGbaRtcSetting(json[KEY_GAME_SETTINGS_RTC], gameSettings.rtc);
 }
 
 static bool tryParseGbaButtonAction(const char* actionString, GbaButtonAction& action)

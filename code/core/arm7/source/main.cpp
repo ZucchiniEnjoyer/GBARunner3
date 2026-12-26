@@ -10,6 +10,7 @@
 #include <libtwl/sound/sound.h>
 #include <libtwl/sound/soundChannel.h>
 #include <libtwl/sio/sio.h>
+#include <libtwl/sio/sioRtc.h>
 #include <libtwl/gfx/gfxStatus.h>
 #include <libtwl/i2c/i2cMcu.h>
 #include <libtwl/spi/spiPmic.h>
@@ -53,6 +54,28 @@ static ExitMode sExitMode;
 static SleepSource sSleepSource;
 static u32 sLidClosedFrames = 0;
 static u32 sSaveFlushWaitFrames = 0;
+static u32 sRtcUpdateFrameCounter = 0;
+
+static void publishRtcDateTime(system_shared_t* shared)
+{
+    if (!shared)
+        return;
+
+    rtc_datetime_t dt;
+    rtc_readDateTime(&dt);
+
+    u32 seq = shared->arm7ToArm9.rtcSeq;
+    shared->arm7ToArm9.rtcSeq = seq + 1; // odd = update in progress
+    shared->arm7ToArm9.rtcDateTime[0] = dt.date.year;
+    shared->arm7ToArm9.rtcDateTime[1] = dt.date.month;
+    shared->arm7ToArm9.rtcDateTime[2] = dt.date.monthDay;
+    shared->arm7ToArm9.rtcDateTime[3] = dt.date.weekDay & 0x07;
+    shared->arm7ToArm9.rtcDateTime[4] = dt.time.hour & 0x3F; // 24h BCD 00..23
+    shared->arm7ToArm9.rtcDateTime[5] = dt.time.minute;
+    shared->arm7ToArm9.rtcDateTime[6] = dt.time.second;
+    shared->arm7ToArm9.rtcValid = 1;
+    shared->arm7ToArm9.rtcSeq = seq + 2; // even = stable snapshot
+}
 
 static void vblankIrq(u32 irqMask)
 {
@@ -145,6 +168,7 @@ static void initializeArm7()
 
     sio_setGpioSiIrq(false);
     sio_setGpioMode(RCNT0_L_MODE_GPIO);
+    rtc_init();
 
     if (isDSiMode())
     {
@@ -362,6 +386,10 @@ static void performHardwareSleep(system_shared_t* shared)
     shared->arm7ToArm9.wakeupIrqMask = 0;
     shared->arm7ToArm9.arm7Cmd = SLEEP_CMD_NONE;
 
+    // Refresh RTC immediately after waking from sleep
+    publishRtcDateTime(shared);
+    sRtcUpdateFrameCounter = 0;
+
     // 5. Resume sound synthesis and framerate adjustment now that ARM9 & LCD are running
     gbs_resume();
     sndt_resume();
@@ -479,6 +507,15 @@ static void updateArm7()
     if (shared)
     {
         shared->arm7ToArm9.arm7KeyXy = ARM7_REG_KEYXY;
+        if (sRtcUpdateFrameCounter == 0)
+        {
+            publishRtcDateTime(shared);
+            sRtcUpdateFrameCounter = 60;
+        }
+        else
+        {
+            --sRtcUpdateFrameCounter;
+        }
     }
 
     switch (sState)
