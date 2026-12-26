@@ -17,6 +17,12 @@ extern vu32 gSdCacheIrqForbiddenRomBlockReplacementRange;
 extern "C" {
 #endif
 
+extern u32 gSdcMissCount;
+extern u32 gSdcTotalBlockCount;
+extern u32 gSdcUsedBlockCount;
+extern u32 gSdcPreloadedBlockCount;
+extern bool gSdcUsingExtendedRam;
+
 /// @brief Loads a rom block into the cache. This method
 ///        assumes the block is not already in the cache.
 /// @param romAddress An address in the rom to load to the cache.
@@ -60,8 +66,18 @@ static inline void sdc_setIrqForbiddenReplacementRange(u32 romAddress, u32 lengt
     gSdCacheIrqForbiddenRomBlockReplacementRange = startRomBlock | (endRomBlock << 16);
 }
 
+/// @brief Returns the inclusive start address of the active SD cache buffer.
+const void* sdc_getCacheStart(void);
+
+/// @brief Returns the exclusive end address of the active SD cache buffer.
+const void* sdc_getCacheEnd(void);
+
 /// @brief Initializes the sd cache.
-void sdc_init(void);
+/// @param useDsiExtendedRam When true, places a 10MB SD cache in DSi extended RAM (0x02400000).
+void sdc_init(bool useDsiExtendedRam);
+
+/// @brief Sequentially preloads ROM blocks into the DSi extended SD cache on startup.
+void sdc_preloadRom(void);
 
 #ifdef __cplusplus
 }

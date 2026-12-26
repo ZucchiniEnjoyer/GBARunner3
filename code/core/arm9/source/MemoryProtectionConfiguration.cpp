@@ -1,4 +1,5 @@
 #include "common.h"
+#include "cp15.h"
 #include "MemoryEmulator/RomDefs.h"
 #include "MemoryProtectionConfiguration.h"
 
@@ -61,4 +62,16 @@ extern "C" void setupMemoryProtection()
         .WithInstructionAccessPermission(MPU_ACCESS_PERMISSION_READ_WRITE)
         .WithInstructionCache()
         .ApplyToRegion(MPU_REGION_GBA_EWRAM);
+}
+
+void enableExtendedDsiMemoryProtection()
+{
+    dc_drainWriteBuffer();
+
+    // Expand cached Main Memory region from 4MB to 16MB (0x02000000 - 0x02FFFFFF) in DSi mode.
+    // Higher-numbered regions (Region 3 Linear ROM, Region 6 IWRAM, Region 7 EWRAM) keep priority.
+    MemoryProtectionRegionBuilder(0x02000000, MPU_REGION_SIZE_16MB)
+        .WithDataAccessPermission(MPU_ACCESS_PERMISSION_PRIV_READ_WRITE)
+        .WithDataCache()
+        .ApplyToRegion(MPU_REGION_1);
 }

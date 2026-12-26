@@ -71,3 +71,5 @@ public:
         mpu_setRegionDataBufferability(region, _regionBufferable);
     }
 };
+
+void enableExtendedDsiMemoryProtection();
