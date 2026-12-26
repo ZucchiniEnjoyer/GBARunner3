@@ -55,9 +55,71 @@ static u32 sLidClosedFrames = 0;
 static u32 sSaveFlushWaitFrames = 0;
 static u32 sRtcUpdateFrameCounter = 0;
 
-static inline u8 arm7DecToBcd(u8 value)
+static inline void rtcDelay1us(void)
 {
-    return static_cast<u8>(((value / 10u) << 4) | (value % 10u));
+    swi_waitByLoop(8);
+}
+
+static void rtcStartTransfer(void)
+{
+    sio_setGpioMode(RCNT0_L_MODE_GPIO);
+    sio_setRtcPins(
+        RCNT1_DIR_RTC_CS_OUTPUT | RCNT1_DIR_RTC_SCK_OUTPUT | RCNT1_DIR_RTC_SIO_OUTPUT,
+        RCNT1_DATA_RTC_SCK);
+    rtcDelay1us();
+    sio_setRtcChipSelect(true);
+    rtcDelay1us();
+}
+
+static void rtcEndTransfer(void)
+{
+    rtcDelay1us();
+    sio_setRtcChipSelect(false);
+    rtcDelay1us();
+}
+
+static void rtcSendByte(u32 byte)
+{
+    sio_setRtcPins(
+        RCNT1_DIR_RTC_CS_OUTPUT | RCNT1_DIR_RTC_SCK_OUTPUT | RCNT1_DIR_RTC_SIO_OUTPUT,
+        RCNT1_DATA_RTC_CS | RCNT1_DATA_RTC_SCK);
+    for (u32 i = 0; i < 8; ++i)
+    {
+        u32 bit = (byte >> i) & 1u;
+        REG_RCNT1 = (REG_RCNT1 & ~(RCNT1_DATA_RTC_SIO | RCNT1_DATA_RTC_SCK)) | (bit ? RCNT1_DATA_RTC_SIO : 0);
+        rtcDelay1us();
+        REG_RCNT1 |= RCNT1_DATA_RTC_SCK;
+        rtcDelay1us();
+    }
+}
+
+static u8 rtcRecvByte(void)
+{
+    sio_setRtcPins(
+        RCNT1_DIR_RTC_CS_OUTPUT | RCNT1_DIR_RTC_SCK_OUTPUT,
+        RCNT1_DATA_RTC_CS | RCNT1_DATA_RTC_SCK);
+    u32 result = 0;
+    for (u32 i = 0; i < 8; ++i)
+    {
+        REG_RCNT1 &= ~(RCNT1_DATA_RTC_SIO | RCNT1_DATA_RTC_SCK);
+        rtcDelay1us();
+        u32 bit = REG_RCNT1 & RCNT1_DATA_RTC_SIO;
+        REG_RCNT1 |= RCNT1_DATA_RTC_SCK;
+        rtcDelay1us();
+        result = (result >> 1) | (bit << 7);
+    }
+    return static_cast<u8>(result);
+}
+
+static void rtcReadRegRaw(u8 reg, u8* dst, u32 len)
+{
+    rtcStartTransfer();
+    rtcSendByte(reg | 0x80u);
+    for (u32 i = 0; i < len; ++i)
+    {
+        dst[i] = rtcRecvByte();
+    }
+    rtcEndTransfer();
 }
 
 static void publishRtcDateTime(system_shared_t* shared)
@@ -65,20 +127,34 @@ static void publishRtcDateTime(system_shared_t* shared)
     if (!shared)
         return;
 
-    // libnds rtcGetTimeAndDate reads DS/DSi RTC safely without touching status/reset
-    // and returns binary [year(0..99), month(1..12), day(1..31), weekday(0..6), hour(0..23), min(0..59), sec(0..59)].
-    u8 dt[7];
-    rtcGetTimeAndDate(dt);
+    u8 status1 = 0;
+    u8 dt[7] = { 0 };
+    rtcReadRegRaw(0x06, &status1, 1); // RTC_REG_STATUS1
+    rtcReadRegRaw(0x26, dt, 7);       // RTC_REG_DATA1
+
+    u8 hourBcd = dt[4] & 0x3Fu;
+    if (!(status1 & 0x02u))
+    {
+        // Convert 12-hour BCD + PM flag (bit 6) to 24-hour BCD
+        u32 h = ((hourBcd >> 4) & 0xFu) * 10u + (hourBcd & 0xFu);
+        if (h == 12u)
+            h = 0u;
+        if (dt[4] & 0x40u)
+            h += 12u;
+        if (h > 23u)
+            h = 0u;
+        hourBcd = static_cast<u8>(((h / 10u) << 4) | (h % 10u));
+    }
 
     u32 seq = shared->arm7ToArm9.rtcSeq;
     shared->arm7ToArm9.rtcSeq = seq + 1; // odd = update in progress
-    shared->arm7ToArm9.rtcDateTime[0] = arm7DecToBcd(dt[0] <= 99 ? dt[0] : 0);
-    shared->arm7ToArm9.rtcDateTime[1] = arm7DecToBcd((dt[1] >= 1 && dt[1] <= 12) ? dt[1] : 1);
-    shared->arm7ToArm9.rtcDateTime[2] = arm7DecToBcd((dt[2] >= 1 && dt[2] <= 31) ? dt[2] : 1);
-    shared->arm7ToArm9.rtcDateTime[3] = dt[3] % 7;
-    shared->arm7ToArm9.rtcDateTime[4] = arm7DecToBcd(dt[4] <= 23 ? dt[4] : 0);
-    shared->arm7ToArm9.rtcDateTime[5] = arm7DecToBcd(dt[5] <= 59 ? dt[5] : 0);
-    shared->arm7ToArm9.rtcDateTime[6] = arm7DecToBcd(dt[6] <= 59 ? dt[6] : 0);
+    shared->arm7ToArm9.rtcDateTime[0] = dt[0];
+    shared->arm7ToArm9.rtcDateTime[1] = dt[1];
+    shared->arm7ToArm9.rtcDateTime[2] = dt[2];
+    shared->arm7ToArm9.rtcDateTime[3] = dt[3] & 0x07u;
+    shared->arm7ToArm9.rtcDateTime[4] = hourBcd;
+    shared->arm7ToArm9.rtcDateTime[5] = dt[5];
+    shared->arm7ToArm9.rtcDateTime[6] = dt[6];
     shared->arm7ToArm9.rtcValid = 1;
     shared->arm7ToArm9.rtcSeq = seq + 2; // even = stable snapshot
 }
