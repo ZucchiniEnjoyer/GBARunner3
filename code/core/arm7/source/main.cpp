@@ -183,6 +183,8 @@ static void sleepWakeIrq(u32 irqMask)
     REG_IE = 0;
 }
 
+static void updateArm7SleepRequestedState();
+
 static void checkSleepTriggers(void)
 {
     system_shared_t* shared = sSystemIpcService.GetSystemShared();
@@ -194,6 +196,9 @@ static void checkSleepTriggers(void)
         sSleepSource = SleepSource::GbaStop;
         sSaveFlushWaitFrames = 0;
         sState = Arm7State::SleepRequested;
+        // ARM9 has already turned off POWCNT_LCD and parked in WFI, so VBlank
+        // may no longer fire; enter sleep state machine immediately.
+        updateArm7SleepRequestedState();
         return;
     }
 
@@ -320,7 +325,7 @@ static void performHardwareSleep(system_shared_t* shared)
     REG_IME = savedIme;
     rtos_restoreIrqs(savedCpsr);
 
-    // 3. Restore sound in reverse order
+    // 3. Restore sound mixer hardware in reverse order (channels still paused/silent)
     swi_changeSoundBias(1, 0x80);
     if (isDSiMode())
     {
@@ -328,11 +333,7 @@ static void performHardwareSleep(system_shared_t* shared)
     }
     REG_SOUNDCNT = savedSoundCnt;
 
-    gbs_resume();
-    sndt_resume();
-    gbas_setPaused(false);
-
-    // 4. Wake ARM9 (re-enables POWCNT_LCD so VCOUNT resumes) before restarting framerate adjustment
+    // 4. Wake ARM9 (re-enables POWCNT_LCD so VCOUNT resumes) before resuming sound threads and FPS adjustment
     shared->arm7ToArm9.wakeupIrqMask = (sSleepSource == SleepSource::GbaStop) ? (1u << 12) : 0u;
     shared->arm7ToArm9.arm7Cmd = SLEEP_CMD_WAKE;
     ipc_triggerArm7Irq();
@@ -346,6 +347,10 @@ static void performHardwareSleep(system_shared_t* shared)
     shared->arm7ToArm9.wakeupIrqMask = 0;
     shared->arm7ToArm9.arm7Cmd = SLEEP_CMD_NONE;
 
+    // 5. Resume sound synthesis and framerate adjustment now that ARM9 & LCD are running
+    gbs_resume();
+    sndt_resume();
+    gbas_setPaused(false);
     fps_startFramerateAdjustment();
 
     sLidClosedFrames = 0;
