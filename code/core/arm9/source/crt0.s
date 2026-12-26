@@ -77,6 +77,9 @@ dtcm_done:
     subs r1, #0x20
     bgt 1b
 ewram_done:
+    mov r0, #0
+    mcr p15, 0, r0, c7, c10, 4 // drain write buffer
+    mcr p15, 0, r0, c7, c5, 0  // invalidate icache before executing .ewram code
 
     // clear bss
     ldr r0,= __bss_start

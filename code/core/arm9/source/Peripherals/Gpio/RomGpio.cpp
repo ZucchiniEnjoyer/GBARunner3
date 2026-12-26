@@ -7,6 +7,8 @@
 #include "SdCache/SdCache.h"
 #include "RomGpio.h"
 
+#pragma GCC optimize("Os")
+
 #define RIO_REG_DATA            0xC4
 #define RIO_REG_DIRECTION       0xC6
 #define RIO_REG_CONTROL         0xC8

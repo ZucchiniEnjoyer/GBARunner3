@@ -38,15 +38,15 @@ SECTIONS
 
 	.text :   /* ALIGN (4): */
 	{
-		*(EXCLUDE_FILE(*.itcm* *.vectors* *.twl*) .text)
-		*(EXCLUDE_FILE(*.itcm* *.vectors* *.twl*) .stub)
-		*(EXCLUDE_FILE(*.itcm* *.vectors* *.twl*) .text.*)
+		*(EXCLUDE_FILE(*.itcm* *.vectors* *.twl* *JsonAppSettingsSerializer.o *GbaBorderService.o *SplashScreen.o *SaveTagScanner.o *InputMapper.o *RomGpio.o) .text)
+		*(EXCLUDE_FILE(*.itcm* *.vectors* *.twl* *JsonAppSettingsSerializer.o *GbaBorderService.o *SplashScreen.o *SaveTagScanner.o *InputMapper.o *RomGpio.o) .stub)
+		*(EXCLUDE_FILE(*.itcm* *.vectors* *.twl* *JsonAppSettingsSerializer.o *GbaBorderService.o *SplashScreen.o *SaveTagScanner.o *InputMapper.o *RomGpio.o) .text.*)
 		KEEP (*(SORT_NONE(.init)))
-		*(.text.*)
-		*(.stub)
+		*(EXCLUDE_FILE(*JsonAppSettingsSerializer.o *GbaBorderService.o *SplashScreen.o *SaveTagScanner.o *InputMapper.o *RomGpio.o) .text.*)
+		*(EXCLUDE_FILE(*JsonAppSettingsSerializer.o *GbaBorderService.o *SplashScreen.o *SaveTagScanner.o *InputMapper.o *RomGpio.o) .stub)
 		/* .gnu.warning sections are handled specially by elf32.em.  */
 		*(.gnu.warning)
-		*(.gnu.linkonce.t*)
+		*(EXCLUDE_FILE(*JsonAppSettingsSerializer.o *GbaBorderService.o *SplashScreen.o *SaveTagScanner.o *InputMapper.o *RomGpio.o) .gnu.linkonce.t*)
 		__glue_start = ABSOLUTE(.);
 		*(.glue_7)
 		*(.glue_7t)
@@ -64,11 +64,11 @@ SECTIONS
 
 	.rodata :
 	{
-		*(.rodata)
+		*(EXCLUDE_FILE(*JsonAppSettingsSerializer.o *GbaBorderService.o *SplashScreen.o *SaveTagScanner.o *InputMapper.o *RomGpio.o) .rodata)
 		*all.rodata*(*)
 		*(.roda)
-		*(.rodata.*)
-		*(.gnu.linkonce.r*)
+		*(EXCLUDE_FILE(*JsonAppSettingsSerializer.o *GbaBorderService.o *SplashScreen.o *SaveTagScanner.o *InputMapper.o *RomGpio.o) .rodata.*)
+		*(EXCLUDE_FILE(*JsonAppSettingsSerializer.o *GbaBorderService.o *SplashScreen.o *SaveTagScanner.o *InputMapper.o *RomGpio.o) .gnu.linkonce.r*)
 		SORT(CONSTRUCTORS)
 		. = ALIGN(4);   /* REQUIRED. LD is flaky without it. */
 	} >vrama AT> vramab :main = 0xff
@@ -249,7 +249,14 @@ SECTIONS
 	    __ewram_lma = LOADADDR(.ewram);
 	    __ewram_start = ABSOLUTE(.);
 	    *(.ewram)
-	    . = ALIGN(4);    /* REQUIRED. LD is flaky without it. */
+	    *(.ewram.text .ewram.text.* .ewram.rodata .ewram.rodata.*)
+	    *JsonAppSettingsSerializer.o(.text .text.* .stub .gnu.linkonce.t* .rodata .rodata.* .gnu.linkonce.r*)
+	    *GbaBorderService.o(.text .text.* .stub .gnu.linkonce.t* .rodata .rodata.* .gnu.linkonce.r*)
+	    *SplashScreen.o(.text .text.* .stub .gnu.linkonce.t* .rodata .rodata.* .gnu.linkonce.r*)
+	    *SaveTagScanner.o(.text .text.* .stub .gnu.linkonce.t* .rodata .rodata.* .gnu.linkonce.r*)
+	    *InputMapper.o(.text .text.* .stub .gnu.linkonce.t* .rodata .rodata.* .gnu.linkonce.r*)
+	    *RomGpio.o(.text .text.* .stub .gnu.linkonce.t* .rodata .rodata.* .gnu.linkonce.r*)
+	    . = ALIGN(32);    /* REQUIRED. LD is flaky without it. */
 	    __ewram_end = ABSOLUTE(.);
 	} >ewram AT>vramab :ewram
 
