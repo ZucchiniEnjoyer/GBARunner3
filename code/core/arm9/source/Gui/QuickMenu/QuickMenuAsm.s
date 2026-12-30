@@ -61,10 +61,11 @@ arm_func qm_jumpToArm9Bootstub
     str r2, [r1, #0x0C4]        // DMA1CNT = 0
     str r2, [r1, #0x0D0]        // DMA2CNT = 0
     str r2, [r1, #0x0DC]        // DMA3CNT = 0
-    strh r2, [r1, #0x102]       // TM0CNT_H = 0
-    strh r2, [r1, #0x106]       // TM1CNT_H = 0
-    strh r2, [r1, #0x10A]       // TM2CNT_H = 0
-    strh r2, [r1, #0x10E]       // TM3CNT_H = 0
+    add r3, r1, #0x100
+    strh r2, [r3, #0x02]        // TM0CNT_H = 0
+    strh r2, [r3, #0x06]        // TM1CNT_H = 0
+    strh r2, [r3, #0x0A]        // TM2CNT_H = 0
+    strh r2, [r3, #0x0E]        // TM3CNT_H = 0
 
     // Blank screens and ensure LCD + 2D engines are powered for loader
     str r2, [r1, #0x000]        // REG_DISPCNT = 0
@@ -72,8 +73,9 @@ arm_func qm_jumpToArm9Bootstub
     add r3, r1, #0x1000
     str r2, [r3, #0x000]        // REG_DISPCNT_SUB = 0
     strh r2, [r3, #0x06C]       // REG_MASTER_BRIGHT_SUB = 0
+    add r1, r1, #0x300
     ldr r3,= 0x820F
-    strh r3, [r1, #0x304]       // REG_POWCNT = LCD + 2D A/B + Display Swap
+    strh r3, [r1, #0x04]        // REG_POWCNT = LCD + 2D A/B + Display Swap
 
     // Switch stack to safe Main RAM (GBA EWRAM) before disabling DTCM
     ldr sp,= 0x02008000
