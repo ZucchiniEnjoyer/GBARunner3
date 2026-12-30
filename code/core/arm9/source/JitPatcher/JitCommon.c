@@ -133,6 +133,16 @@ void jit_init(void)
     gJitState.dummyJitBits = ~0u;
 }
 
+void jit_resetWramAndVram(void)
+{
+    memset(gJitState.iWramJitBits, 0, sizeof(gJitState.iWramJitBits));
+    memset(gJitState.eWramJitBits, 0, sizeof(gJitState.eWramJitBits));
+    memset(gJitState.vramJitBits, 0, sizeof(gJitState.vramJitBits));
+    memset(gJitState.iWramJitAuxBits, 0, sizeof(gJitState.iWramJitAuxBits));
+    memset(gJitState.eWramJitAuxBits, 0, sizeof(gJitState.eWramJitAuxBits));
+    memset(gJitState.vramJitAuxBits, 0, sizeof(gJitState.vramJitAuxBits));
+}
+
 void jit_disable(void)
 {
     memset(gJitState.staticRomJitBits, 0xFF, sizeof(gJitState.staticRomJitBits));

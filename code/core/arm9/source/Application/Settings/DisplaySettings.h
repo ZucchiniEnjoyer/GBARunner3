@@ -44,4 +44,7 @@ public:
 
     /// @brief Type of border image to be used when enableCenterAndMask is true.
     GbaBorderImage borderImage = GbaBorderImage::Game;
+
+    /// @brief Displays a live diagnostic HUD on the secondary screen when enableCenterAndMask is false.
+    bool16 enableLiveHud = false;
 };

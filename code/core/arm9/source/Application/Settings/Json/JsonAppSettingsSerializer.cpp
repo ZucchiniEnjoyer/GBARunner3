@@ -19,6 +19,7 @@
 #define KEY_DISPLAY_SETTINGS_MASK_WIDTH             "maskWidth"
 #define KEY_DISPLAY_SETTINGS_MASK_HEIGHT            "maskHeight"
 #define KEY_DISPLAY_SETTINGS_BORDER_IMAGE           "borderImage"
+#define KEY_DISPLAY_SETTINGS_ENABLE_LIVE_HUD        "enableLiveHud"
 
 #define KEY_RUN_SETTINGS                                    "runSettings"
 #define KEY_RUN_SETTINGS_ENABLE_JIT                         "enableJit"
@@ -40,6 +41,7 @@
 #define KEY_INPUT_SETTINGS                          "inputSettings"
 #define KEY_INPUT_SETTINGS_PRESET                   "preset"
 #define KEY_INPUT_SETTINGS_TURBO_SPEED              "turboSpeed"
+#define KEY_INPUT_SETTINGS_TOUCH_OPENS_MENU         "touchOpensMenu"
 #define KEY_INPUT_SETTINGS_BTN_A                    "a"
 #define KEY_INPUT_SETTINGS_BTN_B                    "b"
 #define KEY_INPUT_SETTINGS_BTN_SELECT               "select"
@@ -212,6 +214,7 @@ static void readDisplaySettings(const JsonObjectConst& json, DisplaySettings& di
     displaySettings.maskHeight
         = json[KEY_DISPLAY_SETTINGS_MASK_HEIGHT] | displaySettings.maskHeight;
     tryParseGbaBorderImage(json[KEY_DISPLAY_SETTINGS_BORDER_IMAGE], displaySettings.borderImage);
+    readBoolSetting(json[KEY_DISPLAY_SETTINGS_ENABLE_LIVE_HUD], displaySettings.enableLiveHud);
 }
 
 static u32 parseHexString(const char* hexString)
@@ -414,6 +417,114 @@ static void readInputSettings(const JsonObjectConst& json, InputSettings& inputS
         inputSettings.turboSpeed = std::clamp(json[KEY_INPUT_SETTINGS_TURBO_SPEED].as<int>(),
             INPUT_SETTINGS_TURBO_SPEED_MIN, INPUT_SETTINGS_TURBO_SPEED_MAX);
     }
+
+    readBoolSetting(json[KEY_INPUT_SETTINGS_TOUCH_OPENS_MENU], inputSettings.touchOpensMenu);
+}
+
+static const char* gbaScreenToString(GbaScreen screen)
+{
+    return screen == GbaScreen::Bottom ? ENUM_STRING_GBA_SCREEN_BOTTOM : ENUM_STRING_GBA_SCREEN_TOP;
+}
+
+static const char* gbaColorCorrectionToString(GbaColorCorrection cc)
+{
+    switch (cc)
+    {
+        case GbaColorCorrection::Agb001: return ENUM_STRING_GBA_COLOR_CORRECTION_AGB_001;
+        case GbaColorCorrection::Ags101: return ENUM_STRING_GBA_COLOR_CORRECTION_AGS_101;
+        case GbaColorCorrection::Oxy001: return ENUM_STRING_GBA_COLOR_CORRECTION_OXY_001;
+        case GbaColorCorrection::Ntr001: return ENUM_STRING_GBA_COLOR_CORRECTION_NTR_001;
+        case GbaColorCorrection::Usg001: return ENUM_STRING_GBA_COLOR_CORRECTION_USG_001;
+        case GbaColorCorrection::Psp01g: return ENUM_STRING_GBA_COLOR_CORRECTION_PSP_01G;
+        case GbaColorCorrection::NswIps: return ENUM_STRING_GBA_COLOR_CORRECTION_NSO_IPS;
+        case GbaColorCorrection::NswOle: return ENUM_STRING_GBA_COLOR_CORRECTION_NSO_OLED;
+        case GbaColorCorrection::VbaEmu: return ENUM_STRING_GBA_COLOR_CORRECTION_VBA;
+        case GbaColorCorrection::NoCash: return ENUM_STRING_GBA_COLOR_CORRECTION_NOCASH;
+        case GbaColorCorrection::mGba01: return ENUM_STRING_GBA_COLOR_CORRECTION_MGBA;
+        case GbaColorCorrection::None:
+        default:                         return ENUM_STRING_GBA_COLOR_CORRECTION_NONE;
+    }
+}
+
+static const char* gbaBorderImageToString(GbaBorderImage border)
+{
+    switch (border)
+    {
+        case GbaBorderImage::Default: return ENUM_STRING_GBA_BORDER_IMAGE_DEFAULT;
+        case GbaBorderImage::Game:    return ENUM_STRING_GBA_BORDER_IMAGE_GAME;
+        case GbaBorderImage::None:
+        default:                      return ENUM_STRING_GBA_BORDER_IMAGE_NONE;
+    }
+}
+
+static const char* gbaButtonActionToString(GbaButtonAction action)
+{
+    switch (action)
+    {
+        case GbaButtonAction::A:           return "a";
+        case GbaButtonAction::B:           return "b";
+        case GbaButtonAction::Select:      return "select";
+        case GbaButtonAction::Start:       return "start";
+        case GbaButtonAction::Right:       return "right";
+        case GbaButtonAction::Left:        return "left";
+        case GbaButtonAction::Up:          return "up";
+        case GbaButtonAction::Down:        return "down";
+        case GbaButtonAction::R:           return "r";
+        case GbaButtonAction::L:           return "l";
+        case GbaButtonAction::TurboA:      return "turboA";
+        case GbaButtonAction::TurboB:      return "turboB";
+        case GbaButtonAction::TurboSelect: return "turboSelect";
+        case GbaButtonAction::TurboStart:  return "turboStart";
+        case GbaButtonAction::TurboRight:  return "turboRight";
+        case GbaButtonAction::TurboLeft:   return "turboLeft";
+        case GbaButtonAction::TurboUp:     return "turboUp";
+        case GbaButtonAction::TurboDown:   return "turboDown";
+        case GbaButtonAction::TurboR:      return "turboR";
+        case GbaButtonAction::TurboL:      return "turboL";
+        case GbaButtonAction::None:
+        default:                           return "none";
+    }
+}
+
+static void writeMenuEditableSettings(JsonDocument& json, const AppSettings& appSettings)
+{
+    const auto& disp = appSettings.displaySettings;
+    JsonObject dispObj = json[KEY_DISPLAY_SETTINGS].is<JsonObject>()
+        ? json[KEY_DISPLAY_SETTINGS].as<JsonObject>()
+        : json.createNestedObject(KEY_DISPLAY_SETTINGS);
+
+    dispObj[KEY_DISPLAY_SETTINGS_GBA_SCREEN] = gbaScreenToString(disp.gbaScreen);
+    dispObj[KEY_DISPLAY_SETTINGS_GBA_COLOR_CORRECTION] = gbaColorCorrectionToString(disp.gbaColorCorrection);
+    dispObj[KEY_DISPLAY_SETTINGS_GBA_DISPLAY_GAMMA] = static_cast<int>(disp.gbaDisplayGamma);
+    dispObj[KEY_DISPLAY_SETTINGS_GBA_SCREEN_BRIGHTNESS] = static_cast<int>(disp.gbaScreenBrightness);
+    dispObj[KEY_DISPLAY_SETTINGS_ENABLE_CENTER_AND_MASK] = static_cast<bool>(disp.enableCenterAndMask);
+    dispObj[KEY_DISPLAY_SETTINGS_CENTER_OFFSET_X] = static_cast<int>(disp.centerOffsetX);
+    dispObj[KEY_DISPLAY_SETTINGS_CENTER_OFFSET_Y] = static_cast<int>(disp.centerOffsetY);
+    dispObj[KEY_DISPLAY_SETTINGS_MASK_WIDTH] = static_cast<int>(disp.maskWidth);
+    dispObj[KEY_DISPLAY_SETTINGS_MASK_HEIGHT] = static_cast<int>(disp.maskHeight);
+    dispObj[KEY_DISPLAY_SETTINGS_BORDER_IMAGE] = gbaBorderImageToString(disp.borderImage);
+    dispObj[KEY_DISPLAY_SETTINGS_ENABLE_LIVE_HUD] = static_cast<bool>(disp.enableLiveHud);
+
+    const auto& inp = appSettings.inputSettings;
+    JsonObject inpObj = json[KEY_INPUT_SETTINGS].is<JsonObject>()
+        ? json[KEY_INPUT_SETTINGS].as<JsonObject>()
+        : json.createNestedObject(KEY_INPUT_SETTINGS);
+
+    inpObj.remove(KEY_INPUT_SETTINGS_PRESET);
+    inpObj[KEY_INPUT_SETTINGS_BTN_A] = gbaButtonActionToString(inp.buttonMap[DS_BTN_A]);
+    inpObj[KEY_INPUT_SETTINGS_BTN_B] = gbaButtonActionToString(inp.buttonMap[DS_BTN_B]);
+    inpObj[KEY_INPUT_SETTINGS_BTN_SELECT] = gbaButtonActionToString(inp.buttonMap[DS_BTN_SELECT]);
+    inpObj[KEY_INPUT_SETTINGS_BTN_START] = gbaButtonActionToString(inp.buttonMap[DS_BTN_START]);
+    inpObj[KEY_INPUT_SETTINGS_BTN_RIGHT] = gbaButtonActionToString(inp.buttonMap[DS_BTN_RIGHT]);
+    inpObj[KEY_INPUT_SETTINGS_BTN_LEFT] = gbaButtonActionToString(inp.buttonMap[DS_BTN_LEFT]);
+    inpObj[KEY_INPUT_SETTINGS_BTN_UP] = gbaButtonActionToString(inp.buttonMap[DS_BTN_UP]);
+    inpObj[KEY_INPUT_SETTINGS_BTN_DOWN] = gbaButtonActionToString(inp.buttonMap[DS_BTN_DOWN]);
+    inpObj[KEY_INPUT_SETTINGS_BTN_R] = gbaButtonActionToString(inp.buttonMap[DS_BTN_R]);
+    inpObj[KEY_INPUT_SETTINGS_BTN_L] = gbaButtonActionToString(inp.buttonMap[DS_BTN_L]);
+    inpObj[KEY_INPUT_SETTINGS_BTN_X] = gbaButtonActionToString(inp.buttonMap[DS_BTN_X]);
+    inpObj[KEY_INPUT_SETTINGS_BTN_Y] = gbaButtonActionToString(inp.buttonMap[DS_BTN_Y]);
+    inpObj[KEY_INPUT_SETTINGS_TURBO_SPEED] = static_cast<int>(inp.turboSpeed);
+    inpObj[KEY_INPUT_SETTINGS_TOUCH_OPENS_MENU] = static_cast<bool>(inp.touchOpensMenu);
 }
 
 static void readJson(const JsonDocument& json, AppSettings& appSettings)
@@ -453,4 +564,54 @@ bool JsonAppSettingsSerializer::TryDeserialize(const TCHAR* filePath, AppSetting
     readJson(_jsonDocument, appSettings);
 
     return true;
+}
+
+bool JsonAppSettingsSerializer::TrySerialize(const TCHAR* filePath, const AppSettings& appSettings)
+{
+    _jsonDocument.clear();
+
+    // Preserve any existing global settings (such as runSettings) if the file already exists
+    if (_settingsFile.Open(filePath, FA_READ | FA_OPEN_EXISTING) == FR_OK)
+    {
+        u32 fileSize = _settingsFile.GetSize();
+        if (fileSize > 0 && fileSize <= 4096)
+        {
+            std::unique_ptr<u8[]> existingData(new(cache_align) u8[fileSize]);
+            u32 bytesRead = 0;
+            if (_settingsFile.Read(existingData.get(), fileSize, bytesRead) == FR_OK && bytesRead == fileSize)
+            {
+                if (deserializeJson(_jsonDocument, existingData.get(), fileSize) != DeserializationError::Ok)
+                {
+                    _jsonDocument.clear();
+                }
+            }
+        }
+        _settingsFile.Close();
+    }
+
+    writeMenuEditableSettings(_jsonDocument, appSettings);
+    if (_jsonDocument.overflowed())
+    {
+        _jsonDocument.clear();
+        writeMenuEditableSettings(_jsonDocument, appSettings);
+    }
+
+    static constexpr u32 kOutBufSize = 2048;
+    std::unique_ptr<char[]> outBuf(new(cache_align) char[kOutBufSize]);
+    if (!outBuf)
+        return false;
+
+    size_t len = serializeJsonPretty(_jsonDocument, outBuf.get(), kOutBufSize);
+    if (len == 0 || len >= kOutBufSize)
+        return false;
+
+    if (_settingsFile.Open(filePath, FA_CREATE_ALWAYS | FA_WRITE) != FR_OK)
+        return false;
+
+    u32 bytesWritten = 0;
+    FRESULT writeRes = _settingsFile.Write(outBuf.get(), static_cast<u32>(len), bytesWritten);
+    FRESULT syncRes = _settingsFile.Sync();
+    FRESULT closeRes = _settingsFile.Close();
+
+    return writeRes == FR_OK && bytesWritten == static_cast<u32>(len) && syncRes == FR_OK && closeRes == FR_OK;
 }

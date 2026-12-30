@@ -25,6 +25,7 @@ bool rtc_getCurrentDateTimeBcd(u8 outDateTime[7]);
 s64 rtc_getOffsetSeconds(void);
 void rtc_setOffsetSeconds(s64 offsetSeconds);
 bool rtc_isEnabled(void);
+void gpio_resetState(void);
 
 #ifdef __cplusplus
 }

@@ -54,6 +54,19 @@ static SleepSource sSleepSource;
 static u32 sLidClosedFrames = 0;
 static u32 sSaveFlushWaitFrames = 0;
 static u32 sRtcUpdateFrameCounter = 0;
+static volatile bool sMenuAudioPaused = false;
+static u32 sMenuSavedSoundCnt = 0;
+static u16 sMenuSavedSndExCnt = 0;
+
+struct BootStub
+{
+    u64 bootsig;
+    void (*arm9reboot)(void);
+    void (*arm7reboot)(void);
+    u32 bootsize;
+};
+
+static constexpr u64 kBootStubMagic = 0x62757473746F6F62ULL;
 
 static inline void rtcDelay1us(void)
 {
@@ -159,6 +172,188 @@ static void publishRtcDateTime(system_shared_t* shared)
     shared->arm7ToArm9.rtcSeq = seq + 2; // even = stable snapshot
 }
 
+static void publishBatteryInfo(system_shared_t* shared)
+{
+    if (!shared)
+        return;
+
+    u16 batt = 0;
+    u32 cpsr = rtos_disableIrqs();
+    if (isDSiMode())
+    {
+        u8 info = mcu_readReg(MCU_REG_POWER_INFO);
+        batt = static_cast<u16>(BATTERY_FLAG_DSI_MODE | (info & (BATTERY_FLAG_CHARGING | BATTERY_LEVEL_MASK)));
+    }
+    else
+    {
+        bool low = pmic_isBatteryLow();
+        bool ext = pmic_isExternalPowerConnected();
+        batt = static_cast<u16>((ext ? BATTERY_FLAG_CHARGING : 0u) | (low ? 0x3u : 0xFu));
+    }
+    rtos_restoreIrqs(cpsr);
+    shared->arm7ToArm9.arm7Battery = batt;
+}
+
+extern "C" bool arm7_isMenuAudioPaused(void)
+{
+    return sMenuAudioPaused;
+}
+
+extern "C" void arm7_setMenuPaused(bool paused)
+{
+    if (paused)
+    {
+        if (sMenuAudioPaused)
+            return;
+
+        fps_stopFramerateAdjustment();
+        gbas_setPaused(true);
+        sndt_pause();
+        gbs_pause();
+
+        sMenuSavedSoundCnt = REG_SOUNDCNT;
+        REG_SOUNDCNT = 0;
+
+        if (isDSiMode())
+        {
+            sMenuSavedSndExCnt = ARM7_REG_SNDEXCNT;
+            ARM7_REG_SNDEXCNT = sMenuSavedSndExCnt | SNDEXCNT_MUTE_BIT;
+        }
+
+        swi_changeSoundBias(0, 0x80);
+        sMenuAudioPaused = true;
+    }
+    else
+    {
+        if (!sMenuAudioPaused)
+            return;
+
+        swi_changeSoundBias(1, 0x80);
+        if (isDSiMode())
+        {
+            ARM7_REG_SNDEXCNT = sMenuSavedSndExCnt;
+        }
+        REG_SOUNDCNT = sMenuSavedSoundCnt;
+
+        gbs_resume();
+        sndt_resume();
+        gbas_setPaused(false);
+        fps_startFramerateAdjustment();
+        sMenuAudioPaused = false;
+    }
+}
+
+extern "C" u32 arm7_getBacklightLevel(void)
+{
+    u32 result = 0;
+    u32 cpsr = rtos_disableIrqs();
+    if (isDSiMode())
+    {
+        u8 lvl = mcu_readReg(MCU_REG_BACKLIGHT);
+        if (lvl > 4)
+            lvl = 4;
+        result = (1u << 8) | lvl;
+    }
+    else
+    {
+        u8 reg = pmic_readRegister(PMIC_REG_BACKLIGHT);
+        result = reg & PMIC_BACKLIGHT_MASK;
+    }
+    rtos_restoreIrqs(cpsr);
+    return result;
+}
+
+extern "C" u32 arm7_setBacklightLevel(u32 level)
+{
+    u32 result = 0;
+    u32 cpsr = rtos_disableIrqs();
+    if (isDSiMode())
+    {
+        if (level > 4)
+            level = 4;
+        mcu_writeReg(MCU_REG_BACKLIGHT, static_cast<u8>(level));
+        result = (1u << 8) | level;
+    }
+    else
+    {
+        if (level > 3)
+            level = 3;
+        u8 reg = pmic_readRegister(PMIC_REG_BACKLIGHT);
+        reg = static_cast<u8>((reg & ~PMIC_BACKLIGHT_MASK) | level);
+        pmic_writeRegister(PMIC_REG_BACKLIGHT, reg);
+        result = level;
+    }
+    rtos_restoreIrqs(cpsr);
+    return result;
+}
+
+extern "C" bool arm7_prepareExitToLauncher(bool tryBootstub)
+{
+    while (sFsIpcService.IsBusy())
+    {
+        swi_waitByLoop(1000);
+    }
+
+    arm7_setMenuPaused(true);
+
+    u32 cpsr = rtos_disableIrqs();
+    pmic_setTopBacklightEnable(true);
+    pmic_setBottomBacklightEnable(true);
+    pmic_setPowerLedBlink(PMIC_CONTROL_POWER_LED_BLINK_NONE);
+    rtos_restoreIrqs(cpsr);
+
+    const volatile BootStub* bs = reinterpret_cast<const volatile BootStub*>(0x02FF4000);
+    return tryBootstub && bs->bootsig == kBootStubMagic && bs->arm7reboot != nullptr;
+}
+
+extern "C" void arm7_finishExitToLauncher(bool useBootstub)
+{
+    // Give ARM9 time to read the IPC FIFO acknowledgment before tearing down ARM7
+    swi_waitByLoop(4000);
+
+    rtos_disableIrqs();
+    REG_IME = 0;
+    REG_IE = 0;
+    if (isDSiMode())
+    {
+        REG_IE2 = 0;
+    }
+
+    // Stop all ARM7 DMAs and timers
+    *(vu32*)0x040000B8 = 0;
+    *(vu32*)0x040000C4 = 0;
+    *(vu32*)0x040000D0 = 0;
+    *(vu32*)0x040000DC = 0;
+    *(vu16*)0x04000102 = 0;
+    *(vu16*)0x04000106 = 0;
+    *(vu16*)0x0400010A = 0;
+    *(vu16*)0x0400010E = 0;
+
+    REG_IF = ~0u;
+    if (isDSiMode())
+    {
+        REG_IF2 = ~0u;
+    }
+
+    if (useBootstub)
+    {
+        const volatile BootStub* bs = reinterpret_cast<const volatile BootStub*>(0x02FF4000);
+        void (*rebootFn)(void) = bs->arm7reboot;
+        rebootFn();
+    }
+    else if (isDSiMode())
+    {
+        mcu_setWarmBootFlag(true);
+        mcu_hardReset();
+    }
+    else
+    {
+        pmic_shutdown();
+    }
+
+    while (true);
+}
+
 static void vblankIrq(u32 irqMask)
 {
     rtos_signalEvent(&sVBlankEvent);
@@ -180,7 +375,9 @@ static void checkMcuIrq(void)
         return;
 
     // check the irq mask
+    u32 cpsr = rtos_disableIrqs();
     u32 irqMask = mcu_getIrqMask();
+    rtos_restoreIrqs(cpsr);
     if (irqMask & MCU_IRQ_RESET)
     {
         // power button was released
@@ -328,23 +525,29 @@ static void checkSleepTriggers(void)
 
 static void performHardwareSleep(system_shared_t* shared)
 {
-    // 1. Pause framerate adjustment and sound playback cleanly (no pops/hiss/desync)
-    fps_stopFramerateAdjustment();
-    gbas_setPaused(true);
-    sndt_pause();
-    gbs_pause();
-
-    u32 savedSoundCnt = REG_SOUNDCNT;
-    REG_SOUNDCNT = 0;
-
+    bool wasMenuPaused = sMenuAudioPaused;
+    u32 savedSoundCnt = 0;
     u16 savedSndExCnt = 0;
-    if (isDSiMode())
-    {
-        savedSndExCnt = ARM7_REG_SNDEXCNT;
-        ARM7_REG_SNDEXCNT = savedSndExCnt | SNDEXCNT_MUTE_BIT;
-    }
 
-    swi_changeSoundBias(0, 0x80);
+    // 1. Pause framerate adjustment and sound playback cleanly (no pops/hiss/desync)
+    if (!wasMenuPaused)
+    {
+        fps_stopFramerateAdjustment();
+        gbas_setPaused(true);
+        sndt_pause();
+        gbs_pause();
+
+        savedSoundCnt = REG_SOUNDCNT;
+        REG_SOUNDCNT = 0;
+
+        if (isDSiMode())
+        {
+            savedSndExCnt = ARM7_REG_SNDEXCNT;
+            ARM7_REG_SNDEXCNT = savedSndExCnt | SNDEXCNT_MUTE_BIT;
+        }
+
+        swi_changeSoundBias(0, 0x80);
+    }
 
     // 2. Enter true DS/DSi hardware sleep (SWI 0x07 -> HALTCNT = 0xC0)
     u32 savedCpsr = rtos_disableIrqs();
@@ -446,12 +649,15 @@ static void performHardwareSleep(system_shared_t* shared)
     rtos_restoreIrqs(savedCpsr);
 
     // 3. Restore sound mixer hardware in reverse order (channels still paused/silent)
-    swi_changeSoundBias(1, 0x80);
-    if (isDSiMode())
+    if (!wasMenuPaused)
     {
-        ARM7_REG_SNDEXCNT = savedSndExCnt;
+        swi_changeSoundBias(1, 0x80);
+        if (isDSiMode())
+        {
+            ARM7_REG_SNDEXCNT = savedSndExCnt;
+        }
+        REG_SOUNDCNT = savedSoundCnt;
     }
-    REG_SOUNDCNT = savedSoundCnt;
 
     // 4. Wake ARM9 (re-enables POWCNT_LCD so VCOUNT resumes) before resuming sound threads and FPS adjustment
     shared->arm7ToArm9.wakeupIrqMask = (sSleepSource == SleepSource::GbaStop) ? (1u << 12) : 0u;
@@ -467,15 +673,19 @@ static void performHardwareSleep(system_shared_t* shared)
     shared->arm7ToArm9.wakeupIrqMask = 0;
     shared->arm7ToArm9.arm7Cmd = SLEEP_CMD_NONE;
 
-    // Refresh RTC immediately after waking from sleep
+    // Refresh RTC & battery immediately after waking from sleep
     publishRtcDateTime(shared);
+    publishBatteryInfo(shared);
     sRtcUpdateFrameCounter = 0;
 
     // 5. Resume sound synthesis and framerate adjustment now that ARM9 & LCD are running
-    gbs_resume();
-    sndt_resume();
-    gbas_setPaused(false);
-    fps_startFramerateAdjustment();
+    if (!wasMenuPaused)
+    {
+        gbs_resume();
+        sndt_resume();
+        gbas_setPaused(false);
+        fps_startFramerateAdjustment();
+    }
 
     sLidClosedFrames = 0;
     sState = Arm7State::Idle;
@@ -591,6 +801,7 @@ static void updateArm7()
         if (sRtcUpdateFrameCounter == 0)
         {
             publishRtcDateTime(shared);
+            publishBatteryInfo(shared);
             sRtcUpdateFrameCounter = 60;
         }
         else

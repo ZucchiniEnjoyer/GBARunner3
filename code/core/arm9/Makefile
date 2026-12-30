@@ -35,6 +35,7 @@ SOURCES		:=	source \
 				source/GbaColorCorrection \
 				source/Gui \
 				source/Gui/Animation \
+				source/Gui/QuickMenu \
 				source/JitPatcher \
 				source/Logger \
 				source/MemoryEmulator \

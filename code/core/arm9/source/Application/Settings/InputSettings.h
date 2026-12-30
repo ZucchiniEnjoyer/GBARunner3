@@ -43,4 +43,7 @@ public:
 
     /// @brief Half-period in VBlank frames for turbo buttons (e.g. 2 = 15Hz, 3 = 10Hz, 4 = 7.5Hz).
     u16 turboSpeed = 3;
+
+    /// @brief When true, tapping the touch screen opens the Quick Menu.
+    bool16 touchOpensMenu = true;
 };

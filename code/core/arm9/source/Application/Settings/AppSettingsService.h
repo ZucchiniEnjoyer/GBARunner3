@@ -12,6 +12,7 @@ public:
         : _appSettingsSerializer(appSettingsSerializer) { }
 
     bool TryLoadAppSettings(const TCHAR* settingsFilePath);
+    bool TrySaveAppSettings(const TCHAR* settingsFilePath);
 
     AppSettings& GetAppSettings() { return _appSettings; }
     const AppSettings& GetAppSettings() const { return _appSettings; }

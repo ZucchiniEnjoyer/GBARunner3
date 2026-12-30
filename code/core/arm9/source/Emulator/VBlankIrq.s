@@ -4,6 +4,12 @@
 #include "AsmMacros.inc"
 
 arm_func emu_vblankIrq
+#ifndef GBAR3_TEST
+    ldr r13,= emu_captureEnabled
+    ldrb r13, [r13]
+    cmp r13, #0
+    beq afterCaptureUpdate
+#endif
     // For center and mask display capture has to be enabled every frame
     // and the buffers need to be swapped
 jumpToCaptureUpdate:
@@ -30,6 +36,7 @@ updateDisplayCaptureVramD:
 checkSaveWrite:
     str r13, jumpToCaptureUpdate
 
+afterCaptureUpdate:
 #ifndef GBAR3_TEST
     // Refresh ARM7 KEYXY (X, Y, Touch, Lid) and advance frame/turbo state
     ldr r13,= gSystemShared
@@ -62,20 +69,29 @@ emu_vblankDmaJumpInstruction:
     // This is replaced by a nop when save needs to be checked
 .global emu_vblankIrqSkipSaveCheckInstruction
 emu_vblankIrqSkipSaveCheckInstruction:
-    b emu_vblankIrqReturn
+    b afterSaveCheck
 #ifndef GBAR3_TEST
     ldr r13,= gGbaSaveShared
     mcr p15, 0, r13, c7, c6, 1 // invalidate range
     ldrb lr, [r13]
     cmp lr, #3 // GBA_SAVE_STATE_WRITE
-    bne emu_vblankIrqReturn
+    bne afterSaveCheck
 
     ldr sp,= dtcmIrqStackEnd
     push {r0-r3,r12}
     bl sav_writeSaveToFile
     pop {r0-r3,r12}
-    b emu_vblankIrqReturn
 #endif
+
+afterSaveCheck:
+#ifndef GBAR3_TEST
+    ldr sp,= dtcmIrqStackEnd
+    push {r0-r3,r12,lr}
+    ldr r12,= qm_vblankPoll
+    blx r12
+    pop {r0-r3,r12,lr}
+#endif
+    b emu_vblankIrqReturn
 
 jumpToUpdateDisplayCaptureVramDInstruction:
     add pc, pc, #(updateDisplayCaptureVramD - jumpToCaptureUpdate - 8)

@@ -14,15 +14,38 @@
 #include "IpcChannels.h"
 #include "SystemIpc.h"
 
+extern "C"
+{
+    [[noreturn]] void qm_jumpToArm9Bootstub(void (*arm9Reboot)(void));
+}
+
+struct Arm9BootStub
+{
+    u64 bootsig;
+    void (*arm9reboot)(void);
+    void (*arm7reboot)(void);
+    u32 bootsize;
+};
+
+static constexpr u64 kArm9BootStubMagic = 0x62757473746F6F62ULL;
+
 [[gnu::section(".ewram.bss"), gnu::aligned(32)]]
 system_shared_t gSystemShared;
 
 static void sendSystemIpcMessage(SystemIpcCommand command, u32 data)
 {
+    while (ipc_isSendFifoFull());
     ipc_sendWordDirect(
         (data << (IPC_FIFO_MSG_CHANNEL_BITS + 4)) |
         (command << IPC_FIFO_MSG_CHANNEL_BITS) |
         IPC_CHANNEL_SYSTEM);
+}
+
+static u32 sendSystemIpcAndWait(SystemIpcCommand command, u32 data)
+{
+    sendSystemIpcMessage(command, data);
+    while (ipc_isRecvFifoEmpty());
+    return ipc_recvWordDirect() >> IPC_FIFO_MSG_CHANNEL_BITS;
 }
 
 void sysipc_init(void)
@@ -39,16 +62,53 @@ void sysipc_init(void)
 
 void sysipc_setTopBacklight(bool enabled)
 {
-    sendSystemIpcMessage(SYSTEM_IPC_CMD_SET_TOP_BACKLIGHT, enabled ? 1 : 0);
-    while (ipc_isRecvFifoEmpty());
-    ipc_recvWordDirect();
+    sendSystemIpcAndWait(SYSTEM_IPC_CMD_SET_TOP_BACKLIGHT, enabled ? 1 : 0);
 }
 
 void sysipc_setBottomBacklight(bool enabled)
 {
-    sendSystemIpcMessage(SYSTEM_IPC_CMD_SET_BOTTOM_BACKLIGHT, enabled ? 1 : 0);
-    while (ipc_isRecvFifoEmpty());
-    ipc_recvWordDirect();
+    sendSystemIpcAndWait(SYSTEM_IPC_CMD_SET_BOTTOM_BACKLIGHT, enabled ? 1 : 0);
+}
+
+void sysipc_setMenuPaused(bool paused)
+{
+    sendSystemIpcAndWait(SYSTEM_IPC_CMD_SET_MENU_PAUSED, paused ? 1 : 0);
+}
+
+u32 sysipc_getBacklightLevel(void)
+{
+    return sendSystemIpcAndWait(SYSTEM_IPC_CMD_GET_BACKLIGHT_LEVEL, 0);
+}
+
+u32 sysipc_setBacklightLevel(u32 level)
+{
+    return sendSystemIpcAndWait(SYSTEM_IPC_CMD_SET_BACKLIGHT_LEVEL, level & 0xF);
+}
+
+void sysipc_exitToLauncher(void)
+{
+    dc_invalidateRange((void*)0x02FF4000, 32);
+    const volatile Arm9BootStub* bs = reinterpret_cast<const volatile Arm9BootStub*>(0x02FF4000);
+    bool hasArm9Bootstub = (bs->bootsig == kArm9BootStubMagic &&
+                            bs->arm9reboot != nullptr &&
+                            bs->arm7reboot != nullptr);
+    void (*arm9Reboot)(void) = hasArm9Bootstub ? bs->arm9reboot : nullptr;
+
+    u32 arm7UseBootstub = sendSystemIpcAndWait(SYSTEM_IPC_CMD_EXIT_TO_LAUNCHER, hasArm9Bootstub ? 1 : 0);
+
+    REG_IME = 0;
+    REG_IE = 0;
+    REG_IF = ~0u;
+
+    if (arm7UseBootstub && arm9Reboot != nullptr)
+    {
+        qm_jumpToArm9Bootstub(arm9Reboot);
+    }
+
+    while (true)
+    {
+        arm_waitForInterrupt();
+    }
 }
 
 static u32 enterSleep(u32 arm9SleepState, u16 gbaWakeKeyCnt)

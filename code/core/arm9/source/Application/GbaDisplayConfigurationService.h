@@ -11,6 +11,8 @@ class GbaDisplayConfigurationService
     void SetupGbaScreenBrightness(const DisplaySettings& displaySettings);
 public:
     void ApplyDisplaySettings(const DisplaySettings& displaySettings);
+    void ApplyColorCorrection(const DisplaySettings& displaySettings);
+    void ApplyBrightness(const DisplaySettings& displaySettings);
 };
 
 extern GbaDisplayConfigurationService gGbaDisplayConfigurationService;
