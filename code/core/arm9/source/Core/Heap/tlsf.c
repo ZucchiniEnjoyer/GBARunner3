@@ -243,7 +243,8 @@ enum tlsf_private
 // #else
 // 	FL_INDEX_MAX = 30,
 // #endif
-	FL_INDEX_MAX = 17,
+	// Must accommodate the full free ewram heap (can exceed 128KB after shrinking .ewram.bss).
+	FL_INDEX_MAX = 20,
 	SL_INDEX_COUNT = (1 << SL_INDEX_COUNT_LOG2),
 	FL_INDEX_SHIFT = (SL_INDEX_COUNT_LOG2 + ALIGN_SIZE_LOG2),
 	FL_INDEX_COUNT = (FL_INDEX_MAX - FL_INDEX_SHIFT + 1),

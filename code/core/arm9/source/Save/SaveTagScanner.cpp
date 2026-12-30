@@ -12,6 +12,8 @@
 #define TAG_START_FLAS  0x53414C46
 #define TAG_START_SRAM  0x4D415253
 #define TAG_START_EEPR  0x52504545
+#define TAG_START_SIIR  0x52494953
+#define TAG_NEXT_TC_V   0x565F4354
 
 static constexpr auto sSaveTypeInfos = std::to_array<const SaveTypeInfo>
 ({
@@ -46,9 +48,11 @@ static constexpr auto sSaveTypeInfos = std::to_array<const SaveTypeInfo>
     {"SRAM_V113", 10, SAVE_TYPE_SRAM_V113, 32 * 1024, sram_patchV111},
 });
 
-const SaveTypeInfo* SaveTagScanner::FindSaveTag(FIL* romFile, u8* tempBuffer, u32& tagRomAddress)
+const SaveTypeInfo* SaveTagScanner::FindSaveTag(FIL* romFile, u8* tempBuffer, u32& tagRomAddress, bool* rtcTagFound)
 {
     tagRomAddress = 0;
+    if (rtcTagFound)
+        *rtcTagFound = false;
     f_rewind(romFile);
     UINT read;
     u32 curAddr = 0;
@@ -75,7 +79,17 @@ const SaveTypeInfo* SaveTagScanner::FindSaveTag(FIL* romFile, u8* tempBuffer, u3
             }
         }
 
-        SaveType saveType = IdentifySaveTypeFromFirst4TagBytes(*(u32*)&tempBuffer[searchBufPtr]);
+        u32 word0 = *(u32*)&tempBuffer[searchBufPtr];
+        if (rtcTagFound && word0 == TAG_START_SIIR)
+        {
+            u32 word1 = *(u32*)&tempBuffer[(searchBufPtr + 4) & (SAVE_TAG_SCANNER_TEMP_BUFFER_SIZE - 1)];
+            if (word1 == TAG_NEXT_TC_V)
+            {
+                *rtcTagFound = true;
+            }
+        }
+
+        SaveType saveType = IdentifySaveTypeFromFirst4TagBytes(word0);
         if (saveType != SAVE_TYPE_NONE)
         {
             auto saveTypeInfo = GetSaveTypeInfoFromTag(saveType, tempBuffer, searchBufPtr);

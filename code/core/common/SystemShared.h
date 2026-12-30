@@ -14,7 +14,10 @@ typedef struct
     volatile u32 wakeupIrqMask;
     volatile u16 arm7KeyXy;
     volatile u16 arm7Battery;
-    u32 padding[5];
+    volatile u32 rtcSeq;
+    volatile u8 rtcDateTime[7];
+    volatile u8 rtcValid;
+    u32 padding[2];
 } __attribute__((aligned(32))) system_shared_arm7_to_arm9_t;
 
 typedef struct

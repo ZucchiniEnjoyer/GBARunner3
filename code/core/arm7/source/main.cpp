@@ -53,6 +53,111 @@ static ExitMode sExitMode;
 static SleepSource sSleepSource;
 static u32 sLidClosedFrames = 0;
 static u32 sSaveFlushWaitFrames = 0;
+static u32 sRtcUpdateFrameCounter = 0;
+
+static inline void rtcDelay1us(void)
+{
+    swi_waitByLoop(8);
+}
+
+static void rtcStartTransfer(void)
+{
+    sio_setGpioMode(RCNT0_L_MODE_GPIO);
+    sio_setRtcPins(
+        RCNT1_DIR_RTC_CS_OUTPUT | RCNT1_DIR_RTC_SCK_OUTPUT | RCNT1_DIR_RTC_SIO_OUTPUT,
+        RCNT1_DATA_RTC_SCK);
+    rtcDelay1us();
+    sio_setRtcChipSelect(true);
+    rtcDelay1us();
+}
+
+static void rtcEndTransfer(void)
+{
+    rtcDelay1us();
+    sio_setRtcChipSelect(false);
+    rtcDelay1us();
+}
+
+static void rtcSendByte(u32 byte)
+{
+    sio_setRtcPins(
+        RCNT1_DIR_RTC_CS_OUTPUT | RCNT1_DIR_RTC_SCK_OUTPUT | RCNT1_DIR_RTC_SIO_OUTPUT,
+        RCNT1_DATA_RTC_CS | RCNT1_DATA_RTC_SCK);
+    for (u32 i = 0; i < 8; ++i)
+    {
+        u32 bit = (byte >> i) & 1u;
+        REG_RCNT1 = (REG_RCNT1 & ~(RCNT1_DATA_RTC_SIO | RCNT1_DATA_RTC_SCK)) | (bit ? RCNT1_DATA_RTC_SIO : 0);
+        rtcDelay1us();
+        REG_RCNT1 |= RCNT1_DATA_RTC_SCK;
+        rtcDelay1us();
+    }
+}
+
+static u8 rtcRecvByte(void)
+{
+    sio_setRtcPins(
+        RCNT1_DIR_RTC_CS_OUTPUT | RCNT1_DIR_RTC_SCK_OUTPUT,
+        RCNT1_DATA_RTC_CS | RCNT1_DATA_RTC_SCK);
+    u32 result = 0;
+    for (u32 i = 0; i < 8; ++i)
+    {
+        REG_RCNT1 &= ~(RCNT1_DATA_RTC_SIO | RCNT1_DATA_RTC_SCK);
+        rtcDelay1us();
+        u32 bit = REG_RCNT1 & RCNT1_DATA_RTC_SIO;
+        REG_RCNT1 |= RCNT1_DATA_RTC_SCK;
+        rtcDelay1us();
+        result = (result >> 1) | (bit << 7);
+    }
+    return static_cast<u8>(result);
+}
+
+static void rtcReadRegRaw(u8 reg, u8* dst, u32 len)
+{
+    rtcStartTransfer();
+    rtcSendByte(reg | 0x80u);
+    for (u32 i = 0; i < len; ++i)
+    {
+        dst[i] = rtcRecvByte();
+    }
+    rtcEndTransfer();
+}
+
+static void publishRtcDateTime(system_shared_t* shared)
+{
+    if (!shared)
+        return;
+
+    u8 status1 = 0;
+    u8 dt[7] = { 0 };
+    rtcReadRegRaw(0x06, &status1, 1); // RTC_REG_STATUS1
+    rtcReadRegRaw(0x26, dt, 7);       // RTC_REG_DATA1
+
+    u8 hourBcd = dt[4] & 0x3Fu;
+    if (!(status1 & 0x02u))
+    {
+        // Convert 12-hour BCD + PM flag (bit 6) to 24-hour BCD
+        u32 h = ((hourBcd >> 4) & 0xFu) * 10u + (hourBcd & 0xFu);
+        if (h == 12u)
+            h = 0u;
+        if (dt[4] & 0x40u)
+            h += 12u;
+        if (h > 23u)
+            h = 0u;
+        hourBcd = static_cast<u8>(((h / 10u) << 4) | (h % 10u));
+    }
+
+    u32 seq = shared->arm7ToArm9.rtcSeq;
+    shared->arm7ToArm9.rtcSeq = seq + 1; // odd = update in progress
+    shared->arm7ToArm9.rtcDateTime[0] = dt[0];
+    shared->arm7ToArm9.rtcDateTime[1] = dt[1];
+    shared->arm7ToArm9.rtcDateTime[2] = dt[2];
+    shared->arm7ToArm9.rtcDateTime[3] = dt[3] & 0x07u;
+    shared->arm7ToArm9.rtcDateTime[4] = hourBcd;
+    shared->arm7ToArm9.rtcDateTime[5] = dt[5];
+    shared->arm7ToArm9.rtcDateTime[6] = dt[6];
+    shared->arm7ToArm9.rtcValid = 1;
+    shared->arm7ToArm9.rtcSeq = seq + 2; // even = stable snapshot
+}
 
 static void vblankIrq(u32 irqMask)
 {
@@ -362,6 +467,10 @@ static void performHardwareSleep(system_shared_t* shared)
     shared->arm7ToArm9.wakeupIrqMask = 0;
     shared->arm7ToArm9.arm7Cmd = SLEEP_CMD_NONE;
 
+    // Refresh RTC immediately after waking from sleep
+    publishRtcDateTime(shared);
+    sRtcUpdateFrameCounter = 0;
+
     // 5. Resume sound synthesis and framerate adjustment now that ARM9 & LCD are running
     gbs_resume();
     sndt_resume();
@@ -479,6 +588,15 @@ static void updateArm7()
     if (shared)
     {
         shared->arm7ToArm9.arm7KeyXy = ARM7_REG_KEYXY;
+        if (sRtcUpdateFrameCounter == 0)
+        {
+            publishRtcDateTime(shared);
+            sRtcUpdateFrameCounter = 60;
+        }
+        else
+        {
+            --sRtcUpdateFrameCounter;
+        }
     }
 
     switch (sState)

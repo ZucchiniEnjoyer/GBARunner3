@@ -29,12 +29,14 @@ u32 jit_getJitBitsOffset(const void* ptr)
         jitBitsOffset = offsetof(jit_state_t, iWramJitBits);
         offset = (u32)ptr & 0x7FFF;
     }
+#ifdef GBAR3_HICODE_CACHE_MAPPING
     else if ((u32)ptr >= (u32)sdc_cache && (u32)ptr < (u32)sdc_cache[SDC_BLOCK_COUNT])
     {
         // sd cache
         jitBitsOffset = offsetof(jit_state_t, dynamicRomJitBits);
         offset = (u32)ptr - (u32)sdc_cache;
     }
+#endif
     else if ((u32)ptr >= 0x02000000 && (u32)ptr < 0x02040000)
     {
         // EWRAM
@@ -134,7 +136,9 @@ void jit_init(void)
 void jit_disable(void)
 {
     memset(gJitState.staticRomJitBits, 0xFF, sizeof(gJitState.staticRomJitBits));
+#ifdef GBAR3_HICODE_CACHE_MAPPING
     memset(gJitState.dynamicRomJitBits, 0xFF, sizeof(gJitState.dynamicRomJitBits));
+#endif
     memset(gJitState.iWramJitBits, 0xFF, sizeof(gJitState.iWramJitBits));
     memset(gJitState.eWramJitBits, 0xFF, sizeof(gJitState.eWramJitBits));
     memset(gJitState.vramJitBits, 0xFF, sizeof(gJitState.vramJitBits));

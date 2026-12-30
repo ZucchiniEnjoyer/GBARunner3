@@ -4,6 +4,8 @@
 #include "Emulator/IoRegisters.h"
 #include "InputMapper.h"
 
+#pragma GCC optimize("Os")
+
 static u16 actionToNormalMask(GbaButtonAction action)
 {
     u32 raw = static_cast<u32>(action);

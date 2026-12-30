@@ -14,5 +14,5 @@ public:
     /// @param tempBuffer A temporarily buffer of SAVE_TAG_SCANNER_TEMP_BUFFER_SIZE used for scanning.
     /// @param tagRomAddress When successful this will contain the rom address of the found save tag.
     /// @return Save type information when a tag was found, or nullptr otherwise.
-    const SaveTypeInfo* FindSaveTag(FIL* romFile, u8* tempBuffer, u32& tagRomAddress);
+    const SaveTypeInfo* FindSaveTag(FIL* romFile, u8* tempBuffer, u32& tagRomAddress, bool* rtcTagFound = nullptr);
 };

@@ -42,6 +42,7 @@ SOURCES		:=	source \
 				source/MemoryEmulator/Thumb \
 				source/Patches \
 				source/Peripherals \
+				source/Peripherals/Gpio \
 				source/Peripherals/Graphics \
 				source/Peripherals/Interrupts \
 				source/Peripherals/Sound \
