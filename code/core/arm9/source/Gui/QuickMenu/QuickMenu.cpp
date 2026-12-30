@@ -85,6 +85,9 @@ enum InputPresetId : u8
 static QuickMenuRenderer sRenderer;
 static volatile bool sInQuickMenu = false;
 static bool sLiveHudActive = false;
+static bool sTouchReleased = false;
+static bool sHotkeyReleased = false;
+static u8 sTouchUpFrames = 0;
 static u8 sTouchHeldFrames = 0;
 static u8 sHotkeyHeldFrames = 0;
 static u8 sLiveHudFrameCounter = 0;
@@ -1181,6 +1184,9 @@ static u32 runQuickMenuOnMenuStack(void)
 extern "C" void qm_init(void)
 {
     sInQuickMenu = false;
+    sTouchReleased = false;
+    sHotkeyReleased = false;
+    sTouchUpFrames = 0;
     sTouchHeldFrames = 0;
     sHotkeyHeldFrames = 0;
     sLiveHudActive = false;
@@ -1202,36 +1208,48 @@ extern "C" void qm_vblankPoll(void)
 
     bool wantMenu = false;
 
-    // Physical hotkey: L + R + Start
+    // Physical hotkey: L + R + Start (requires clean release before triggering)
     if ((DS_REG_KEYINPUT & DS_KEY_HOTKEY_MENU) == 0)
     {
-        if (sHotkeyHeldFrames < 2)
-            ++sHotkeyHeldFrames;
-        if (sHotkeyHeldFrames >= 2)
-            wantMenu = true;
+        if (sHotkeyReleased)
+        {
+            if (sHotkeyHeldFrames < 2)
+                ++sHotkeyHeldFrames;
+            if (sHotkeyHeldFrames >= 2)
+                wantMenu = true;
+        }
     }
     else
     {
+        sHotkeyReleased = true;
         sHotkeyHeldFrames = 0;
     }
 
-    // Touch screen trigger (debounced 4 frames, when enabled)
+    // Touch screen trigger (requires clean pen-up edge first + debounced press)
     if (!wantMenu && gAppSettingsService.GetAppSettings().inputSettings.touchOpensMenu)
     {
-        if ((emu_arm7KeyXy & (1u << 6)) == 0)
+        bool penDown = (emu_arm7KeyXy & (1u << 6)) == 0;
+        if (!penDown)
         {
+            sTouchHeldFrames = 0;
+            if (sTouchUpFrames < 2)
+                ++sTouchUpFrames;
+            if (sTouchUpFrames >= 2)
+                sTouchReleased = true;
+        }
+        else if (sTouchReleased)
+        {
+            sTouchUpFrames = 0;
             if (sTouchHeldFrames < TOUCH_DEBOUNCE_FRAMES)
                 ++sTouchHeldFrames;
             if (sTouchHeldFrames >= TOUCH_DEBOUNCE_FRAMES)
                 wantMenu = true;
         }
-        else
-        {
-            sTouchHeldFrames = 0;
-        }
     }
     else
     {
+        sTouchReleased = false;
+        sTouchUpFrames = 0;
         sTouchHeldFrames = 0;
     }
 
@@ -1241,6 +1259,9 @@ extern "C" void qm_vblankPoll(void)
         if (vm_nestedIrqLevel != 0)
             return;
 
+        sTouchReleased = false;
+        sHotkeyReleased = false;
+        sTouchUpFrames = 0;
         sTouchHeldFrames = 0;
         sHotkeyHeldFrames = 0;
         sInQuickMenu = true;

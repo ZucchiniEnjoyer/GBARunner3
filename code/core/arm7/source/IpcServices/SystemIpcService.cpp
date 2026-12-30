@@ -7,8 +7,7 @@ extern "C" {
 void arm7_setMenuPaused(bool paused);
 u32 arm7_getBacklightLevel(void);
 u32 arm7_setBacklightLevel(u32 level);
-bool arm7_prepareExitToLauncher(bool tryBootstub);
-void arm7_finishExitToLauncher(bool useBootstub);
+void arm7_exitToLauncher(bool tryBootstub);
 }
 
 void SystemIpcService::OnMessageReceived(u32 data)
@@ -48,7 +47,7 @@ void SystemIpcService::HandleMessage(u32 data)
         case SYSTEM_IPC_CMD_SETUP:
         {
             _systemShared = reinterpret_cast<system_shared_t*>((data >> 4) << 5);
-            _systemShared->arm7ToArm9.arm7KeyXy = *(vu16*)0x04000136;
+            _systemShared->arm7ToArm9.arm7KeyXy = static_cast<u16>((*(vu16*)0x04000136) | (1u << 6));
             SendResponseMessage(0);
             break;
         }
@@ -70,9 +69,7 @@ void SystemIpcService::HandleMessage(u32 data)
         }
         case SYSTEM_IPC_CMD_EXIT_TO_LAUNCHER:
         {
-            bool useBootstub = arm7_prepareExitToLauncher(((data >> 4) & 1) != 0);
-            SendResponseMessage(useBootstub ? 1 : 0);
-            arm7_finishExitToLauncher(useBootstub);
+            arm7_exitToLauncher(((data >> 4) & 1) != 0);
             break;
         }
     }

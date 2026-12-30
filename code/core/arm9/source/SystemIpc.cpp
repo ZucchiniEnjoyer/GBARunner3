@@ -89,9 +89,10 @@ void sysipc_exitToLauncher(void)
 {
     dc_invalidateRange((void*)0x02FF4000, 32);
     const volatile Arm9BootStub* bs = reinterpret_cast<const volatile Arm9BootStub*>(0x02FF4000);
+    u32 arm9RebootAddr = reinterpret_cast<u32>(bs->arm9reboot);
     bool hasArm9Bootstub = (bs->bootsig == kArm9BootStubMagic &&
-                            bs->arm9reboot != nullptr &&
-                            bs->arm7reboot != nullptr);
+                            arm9RebootAddr >= 0x02000000u &&
+                            arm9RebootAddr < 0x03000000u);
     void (*arm9Reboot)(void) = hasArm9Bootstub ? bs->arm9reboot : nullptr;
 
     u32 arm7UseBootstub = sendSystemIpcAndWait(SYSTEM_IPC_CMD_EXIT_TO_LAUNCHER, hasArm9Bootstub ? 1 : 0);

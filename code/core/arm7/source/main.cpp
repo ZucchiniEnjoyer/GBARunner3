@@ -1,4 +1,5 @@
 #include "common.h"
+#include <libtwl/ipc/ipcFifo.h>
 #include <libtwl/ipc/ipcFifoSystem.h>
 #include <libtwl/ipc/ipcSync.h>
 #include <libtwl/sys/sysPower.h>
@@ -13,6 +14,7 @@
 #include <libtwl/gfx/gfxStatus.h>
 #include <libtwl/i2c/i2cMcu.h>
 #include <libtwl/spi/spiPmic.h>
+#include <libtwl/spi/spiCodec.h>
 #include "IpcServices/FsIpcService.h"
 #include "IpcServices/GbaSoundIpcService.h"
 #include "IpcServices/SystemIpcService.h"
@@ -194,6 +196,43 @@ static void publishBatteryInfo(system_shared_t* shared)
     shared->arm7ToArm9.arm7Battery = batt;
 }
 
+static void codecWriteMask(u8 reg, u8 mask, u8 value)
+{
+    u8 cur = codec_readRegister(reg);
+    codec_writeRegister(reg, static_cast<u8>((cur & ~mask) | (value & mask)));
+}
+
+static void dsiTouchInit(void)
+{
+    if (!isDSiMode())
+        return;
+
+    u32 cpsr = rtos_disableIrqs();
+    codec_setPage(CODEC_PAGE_3);
+    codecWriteMask(0x0E, 0x80, 0x00); // disable TWL pen down during config
+    codecWriteMask(0x02, 0x18, 0x18); // SAR ADC clock div 8
+    codec_writeRegister(0x0F, 0xA0);  // scan mode timer
+    codecWriteMask(0x0E, 0x38, 5 << 3);
+    codecWriteMask(0x0E, 0x40, 0x00);
+    codec_writeRegister(0x03, 0x8B);  // self conversion, scan XYZ, IRQ=3
+    codecWriteMask(0x05, 0x07, 0x04); // panel voltage stabilization 30us
+    codecWriteMask(0x04, 0x07, 0x06); // sense time 300us
+    codecWriteMask(0x04, 0x70, 0x40); // precharge time 30us
+    codecWriteMask(0x12, 0x07, 0x00); // debounce penup 0us
+    codecWriteMask(0x0E, 0x80, 0x80); // enable TWL pen down
+    rtos_restoreIrqs(cpsr);
+}
+
+static bool dsiTouchPenDown(void)
+{
+    u32 cpsr = rtos_disableIrqs();
+    codec_setPage(CODEC_PAGE_3);
+    u8 status = codec_readRegister(CODEC_REG_PAGE3_STATUS_1); // 0x09
+    u8 penReg = codec_readRegister(0x0E);                     // TWL_PEN_DOWN
+    rtos_restoreIrqs(cpsr);
+    return ((status & 0xC0u) != 0x40u) && !(penReg & 0x02u);
+}
+
 extern "C" bool arm7_isMenuAudioPaused(void)
 {
     return sMenuAudioPaused;
@@ -287,7 +326,7 @@ extern "C" u32 arm7_setBacklightLevel(u32 level)
     return result;
 }
 
-extern "C" bool arm7_prepareExitToLauncher(bool tryBootstub)
+extern "C" void arm7_exitToLauncher(bool tryBootstub)
 {
     while (sFsIpcService.IsBusy())
     {
@@ -296,6 +335,13 @@ extern "C" bool arm7_prepareExitToLauncher(bool tryBootstub)
 
     arm7_setMenuPaused(true);
 
+    // Unmute DSi SNDEXCNT & restore sound bias while REG_SOUNDCNT=0 so launcher has audio
+    swi_changeSoundBias(1, 0x80);
+    if (isDSiMode())
+    {
+        ARM7_REG_SNDEXCNT = sMenuSavedSndExCnt & ~SNDEXCNT_MUTE_BIT;
+    }
+
     u32 cpsr = rtos_disableIrqs();
     pmic_setTopBacklightEnable(true);
     pmic_setBottomBacklightEnable(true);
@@ -303,14 +349,14 @@ extern "C" bool arm7_prepareExitToLauncher(bool tryBootstub)
     rtos_restoreIrqs(cpsr);
 
     const volatile BootStub* bs = reinterpret_cast<const volatile BootStub*>(0x02FF4000);
-    return tryBootstub && bs->bootsig == kBootStubMagic && bs->arm7reboot != nullptr;
-}
+    u32 arm9RebootAddr = reinterpret_cast<u32>(bs->arm9reboot);
+    bool useBootstub = tryBootstub &&
+                       bs->bootsig == kBootStubMagic &&
+                       arm9RebootAddr >= 0x02000000u &&
+                       arm9RebootAddr < 0x03000000u;
 
-extern "C" void arm7_finishExitToLauncher(bool useBootstub)
-{
-    // Give ARM9 time to read the IPC FIFO acknowledgment before tearing down ARM7
-    swi_waitByLoop(4000);
-
+    // Disable ARM7 IRQs BEFORE replying to ARM9 so libtwl's FIFO IRQ handler
+    // cannot steal bootstub's 0x0C04000C message from REG_IPC_FIFO_RX!
     rtos_disableIrqs();
     REG_IME = 0;
     REG_IE = 0;
@@ -335,20 +381,47 @@ extern "C" void arm7_finishExitToLauncher(bool useBootstub)
         REG_IF2 = ~0u;
     }
 
+    // Clear ARM7 outgoing IPC_SYNC bits before replying so bootstub handshake starts at 0
+    *(vu16*)0x04000180 = 0;
+
+    // Send ACK directly to ARM9 via IPC FIFO
+    while (ipc_isSendFifoFull());
+    ipc_sendWordDirect(((useBootstub ? 1u : 0u) << IPC_FIFO_MSG_CHANNEL_BITS) | IPC_CHANNEL_SYSTEM);
+
     if (useBootstub)
     {
-        const volatile BootStub* bs = reinterpret_cast<const volatile BootStub*>(0x02FF4000);
-        void (*rebootFn)(void) = bs->arm7reboot;
-        rebootFn();
-    }
-    else if (isDSiMode())
-    {
-        mcu_setWarmBootFlag(true);
-        mcu_hardReset();
+        // Partner handshake for devkitPro / TWiLightMenu++ bootstub hook7from9 (arm9reboot):
+        // 1. Wait for hook7from9 to copy loader to VRAM, set 0x02FFFE34, and send 0x0C04000C via FIFO.
+        *(vu16*)0x04000184 = (1u << 15) | (1u << 14); // enable FIFO, clear error
+        while (true)
+        {
+            while (*(vu16*)0x04000184 & (1u << 8)); // wait while recv FIFO empty
+            u32 msg = *(vu32*)0x04100000;           // REG_IPC_FIFO_RX
+            if (msg == 0x0C04000Cu)
+                break;
+        }
+
+        // 2. Sync with hook7from9 via REG_IPC_SYNC: ARM7 sends 1 -> waits 1 -> sends 0 -> waits 0.
+        *(vu16*)0x04000180 = 0x0100u;
+        while ((*(vu16*)0x04000180 & 0x000Fu) != 1u);
+        *(vu16*)0x04000180 = 0x0000u;
+        while ((*(vu16*)0x04000180 & 0x000Fu) != 0u);
+
+        // 3. Soft-reset ARM7 into *(u32*)0x02FFFE34 (TWiLightMenu++ / nds-hb-menu loader in VRAM)
+        asm volatile("swi 0x00");
     }
     else
     {
-        pmic_shutdown();
+        swi_waitByLoop(4000);
+        if (isDSiMode())
+        {
+            mcu_setWarmBootFlag(true);
+            mcu_hardReset();
+        }
+        else
+        {
+            pmic_shutdown();
+        }
     }
 
     while (true);
@@ -451,6 +524,7 @@ static void initializeArm7()
     if (isDSiMode())
     {
         TMIO_init();
+        dsiTouchInit();
     }
     
     rtos_createEvent(&sVBlankEvent);
@@ -673,7 +747,8 @@ static void performHardwareSleep(system_shared_t* shared)
     shared->arm7ToArm9.wakeupIrqMask = 0;
     shared->arm7ToArm9.arm7Cmd = SLEEP_CMD_NONE;
 
-    // Refresh RTC & battery immediately after waking from sleep
+    // Refresh touch controller, RTC & battery immediately after waking from sleep
+    dsiTouchInit();
     publishRtcDateTime(shared);
     publishBatteryInfo(shared);
     sRtcUpdateFrameCounter = 0;
@@ -797,7 +872,15 @@ static void updateArm7()
     system_shared_t* shared = sSystemIpcService.GetSystemShared();
     if (shared)
     {
-        shared->arm7ToArm9.arm7KeyXy = ARM7_REG_KEYXY;
+        u16 keyXy = ARM7_REG_KEYXY;
+        if (isDSiMode())
+        {
+            // On DSi TWL mode, REG_KEYXY bit 6 does not reflect touch state;
+            // read real pen-down status from the AIC3000D Codec instead.
+            bool penDown = dsiTouchPenDown();
+            keyXy = penDown ? static_cast<u16>(keyXy & ~(1u << 6)) : static_cast<u16>(keyXy | (1u << 6));
+        }
+        shared->arm7ToArm9.arm7KeyXy = keyXy;
         if (sRtcUpdateFrameCounter == 0)
         {
             publishRtcDateTime(shared);

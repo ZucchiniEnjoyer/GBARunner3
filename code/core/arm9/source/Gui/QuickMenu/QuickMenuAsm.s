@@ -67,6 +67,20 @@ arm_func qm_jumpToArm9Bootstub
     strh r2, [r3, #0x0A]        // TM2CNT_H = 0
     strh r2, [r3, #0x0E]        // TM3CNT_H = 0
 
+    // Restore NTR WRAM mapping to ARM7 (REG_WRAMCNT = 3) and reset EXMEMCNT RAM priority
+    add r3, r1, #0x200
+    mov r5, #3
+    strb r5, [r3, #0x47]        // REG_WRAMCNT = MEM_NTR_WRAM_ARM7 (both banks)
+    ldrh r5, [r3, #0x04]        // REG_EXMEMCNT
+    bic r5, r5, #0x8000         // Main memory priority back to ARM9 default
+    strh r5, [r3, #0x04]
+
+    // Reset IPC_SYNC outgoing bits to 0 and enable/clear send FIFO for bootstub 0x0C04000C
+    add r3, r1, #0x180
+    strh r2, [r3, #0x00]        // REG_IPC_SYNC = 0
+    ldr r5,= 0xC008
+    strh r5, [r3, #0x04]        // REG_IPC_FIFO_CR = Enable | Clear Error | Clear Send FIFO
+
     // Blank screens and ensure LCD + 2D engines are powered for loader
     str r2, [r1, #0x000]        // REG_DISPCNT = 0
     strh r2, [r1, #0x06C]       // REG_MASTER_BRIGHT = 0
