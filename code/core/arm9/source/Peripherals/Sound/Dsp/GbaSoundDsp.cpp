@@ -1,5 +1,6 @@
 #include "common.h"
 #include <stdint.h>
+#include <mini-printf.h>
 #include <libtwl/ipc/ipcFifo.h>
 #include <libtwl/ipc/ipcFifoSystem.h>
 #include "Core/Environment.h"
@@ -59,6 +60,7 @@ static u16 sDspIpcAddr = 0x0500u;
 static u16 sCmdWritePtr = 0;
 static u16 sCachedReadPtr = 0;
 static u16 sFifoWriteIdx[2] = { 0, 0 };
+static u32 sDmaIrqCount = 0;
 static DspLoadError sLastLoadError = DspLoadError::DisabledBySettings;
 
 static inline u32 dspLockIrqs(void)
@@ -263,6 +265,7 @@ bool gbas_dspInit(bool enableDsp)
     sCachedReadPtr = 0;
     sFifoWriteIdx[0] = 0;
     sFifoWriteIdx[1] = 0;
+    sDmaIrqCount = 0;
 
     // Ask ARM7 to mute/stop ARM7 sound channels and switch SNDEXCNT mix ratio to 100% DSP (preserving 32/47 kHz bit)
     u32 arm7Resp = sendArm7DspModeIpc(true);
@@ -334,6 +337,7 @@ bool gbas_dspReset(bool keepPaused)
         keepPaused ? 1u : 0u, 0, true, kBootSyncTimeoutSpins);
     sFifoWriteIdx[0] = 0;
     sFifoWriteIdx[1] = 0;
+    sDmaIrqCount = 0;
     sDspPaused = keepPaused;
     DSP_REG_PCLEAR = 0xFFFFu;
     dspUnlockIrqs(cpsr);
@@ -385,6 +389,34 @@ const char* gbas_dspGetStatusString(void)
         case DspLoadError::HandshakeBadMagic:  return "ARM7 (Bad Magic)";
         case DspLoadError::SyncCmdTimeout:     return "ARM7 (Sync Timeout)";
         default:                               return "ARM7";
+    }
+}
+
+void gbas_dspFormatDebugInfo(char* out, u32 outSize)
+{
+    if (gGbaSoundUseDsp && sDspBooted)
+    {
+        u32 cpsr = dspLockIrqs();
+        u16 rPtr = dsp_read16(static_cast<u16>(sDspIpcAddr + DSP_IPC_OFF_READ_PTR));
+        u16 wPtr = dsp_read16(static_cast<u16>(sDspIpcAddr + DSP_IPC_OFF_WRITE_PTR));
+        u16 sCnt = dsp_read16(static_cast<u16>(sDspIpcAddr + DSP_IPC_OFF_SAMPLE_COUNT));
+        dspUnlockIrqs(cpsr);
+        mini_snprintf(out, outSize, "R:%02X W:%02X S:%04X D:%u",
+            static_cast<u32>(rPtr & 0xFFu),
+            static_cast<u32>(wPtr & 0xFFu),
+            static_cast<u32>(sCnt),
+            sDmaIrqCount);
+    }
+    else if (Environment::IsDsiMode())
+    {
+        mini_snprintf(out, outSize, "E:%04X C:%02X M:%04X",
+            static_cast<u32>(DSP_REG_SCFG_EXT >> 16),
+            static_cast<u32>(DSP_REG_SCFG_CLK & 0xFFu),
+            static_cast<u32>((DSP_REG_MBK9 >> 8) & 0xFFFFu));
+    }
+    else
+    {
+        mini_snprintf(out, outSize, "NDS");
     }
 }
 
@@ -523,6 +555,7 @@ void gbas_dspIrqHandler(void)
         DSP_REG_PCLEAR = sem;
         // Ack DS REG_IF bit 24 after clearing semaphore to avoid spurious double-entry
         *(vu32*)0x04000214u = DS_IRQ_DSP;
+        ++sDmaIrqCount;
 
         if (sem & DSP_SEM_DMA_A)
         {

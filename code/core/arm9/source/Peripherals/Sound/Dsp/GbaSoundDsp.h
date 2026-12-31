@@ -14,6 +14,7 @@ void gbas_dspSetPaused(bool paused);
 bool gbas_dspIsPaused(void);
 bool gbas_dspIs47kHz(void);
 const char* gbas_dspGetStatusString(void);
+void gbas_dspFormatDebugInfo(char* out, u32 outSize);
 
 void gbas_dspWriteReg(u32 regOffset, u32 value, u32 length, bool syncFifoReset);
 void gbas_dspSetTimer(u32 timerAndOp, u32 value);

@@ -315,6 +315,16 @@ static void drawDiagnosticsBlock(QuickMenuRenderer& r, int startRow, bool isLive
     r.DrawText(8, y, gbas_dspGetStatusString(), gGbaSoundUseDsp ? QM_PAL_GREEN : QM_PAL_NORMAL);
     y++;
 
+    if (!isLiveHud && Environment::IsDsiMode())
+    {
+        char dspDbg[28];
+        gbas_dspFormatDebugInfo(dspDbg, sizeof(dspDbg));
+        r.FillRow(y, QM_PAL_NORMAL);
+        r.DrawText(1, y, "DSP:", QM_PAL_CYAN);
+        r.DrawText(8, y, dspDbg, QM_PAL_DIM);
+        y++;
+    }
+
     r.FillRow(y, QM_PAL_NORMAL);
     r.DrawText(1, y, "Cache:", QM_PAL_CYAN);
     r.DrawText(8, y, gSdcUsingExtendedRam ? "10MB DSi Extended" : "1MB Standard",

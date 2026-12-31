@@ -33,7 +33,6 @@
 #define ARM7_REG_KEYXY                  (*(vu16*)0x04000136)
 #define ARM7_REG_SCFG_CLK               (*(vu16*)0x04004004)
 #define ARM7_REG_SCFG_EXT               (*(vu32*)0x04004008)
-#define ARM7_REG_MBK6                   (*(vu32*)0x04004054)
 #define ARM7_REG_MBK7                   (*(vu32*)0x04004058)
 #define ARM7_REG_MBK8                   (*(vu32*)0x0400405C)
 #define ARM7_REG_MBK9                   (*(vu32*)0x04004060)
@@ -495,12 +494,14 @@ static void initializeArm7()
 
     if (isDSiMode())
     {
-        // Enable NWRAM clock, unmap ARM7 NWRAM windows, unlock MBK1-5, and enable NWRAM + SNDEXCNT
+        // Enable NWRAM clock, unmap unused ARM7 WRAM B/C windows, unlock WRAM B/C in MBK9,
+        // and enable NWRAM + SNDEXCNT.
+        // CRITICAL: NEVER touch ARM7 MBK6 or MBK9 bits [3:0] — ARM7 .twl code (e.g. i2cMcu.twl.c)
+        // is linked into twl_iwram (WRAM A at 0x037C0000)!
         ARM7_REG_SCFG_CLK |= ARM7_SCFG_CLK_NWRAM;
-        ARM7_REG_MBK6 = 0;
         ARM7_REG_MBK7 = 0;
         ARM7_REG_MBK8 = 0;
-        ARM7_REG_MBK9 = 0;
+        ARM7_REG_MBK9 &= ~0x00FFFF00u;
         ARM7_REG_SCFG_EXT |= ARM7_SCFG_EXT_MBK_RAM | ARM7_SCFG_EXT_SNDEXCNT;
 
         TMIO_init();

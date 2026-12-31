@@ -6,7 +6,7 @@ int main(void)
 {
     icu_init();
     gbaa_init();
-    gbaa_setupBtdmp();
+    gbaa_start();
     ipc_init();
 
     while (1)

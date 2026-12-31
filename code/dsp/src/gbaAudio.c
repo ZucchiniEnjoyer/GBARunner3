@@ -70,7 +70,7 @@ void gbaa_init(void)
     resetAllAudioState();
 }
 
-void gbaa_setupBtdmp(void)
+void gbaa_start(void)
 {
     REG_BTDMP_TRANSMIT_UNK20(0) = 0xFu | (2u << 8);
     REG_BTDMP_TRANSMIT_UNK22(0) = 0x1004u;
@@ -82,12 +82,16 @@ void gbaa_setupBtdmp(void)
     btdmp_disableTransmit(0);
     btdmp_flushTransmitFifo(0);
 
-    // Route BTDMP0 level-triggered IRQ to INT1, kept disabled while sPaused == TRUE
-    REG_ICU_IRQ_DISABLE |= ICU_IRQ_MASK_BTDMP0;
+    // Match GBARunner2 & BlocksDS: enable BTDMP0 continuous output on INT1 immediately
+    // (outputs silence 0,0 while sPaused == TRUE; never toggle BTDMP0 inside INT0).
     REG_ICU_IRQ_ACK = ICU_IRQ_MASK_BTDMP0;
     REG_ICU_IRQ_INT1 = ICU_IRQ_MASK_BTDMP0;
     REG_ICU_IRQ_MODE &= ~ICU_IRQ_MASK_BTDMP0;
     REG_ICU_IRQ_POLARITY &= ~ICU_IRQ_MASK_BTDMP0;
+    REG_ICU_IRQ_DISABLE &= ~ICU_IRQ_MASK_BTDMP0;
+
+    btdmp_enableTransmit(0);
+
     cpu_enableInt1();
 }
 
@@ -97,20 +101,11 @@ static void setPausedInternal(u16 paused)
     {
         sPaused = TRUE;
         gDspIpc.statusFlags |= DSP_STATUS_PAUSED;
-        REG_ICU_IRQ_DISABLE |= ICU_IRQ_MASK_BTDMP0;
-        REG_ICU_IRQ_ACK = ICU_IRQ_MASK_BTDMP0;
-        btdmp_disableTransmit(0);
-        btdmp_flushTransmitFifo(0);
     }
     else
     {
         sPaused = FALSE;
         gDspIpc.statusFlags &= (u16)~DSP_STATUS_PAUSED;
-        btdmp_disableTransmit(0);
-        btdmp_flushTransmitFifo(0);
-        REG_ICU_IRQ_ACK = ICU_IRQ_MASK_BTDMP0;
-        REG_ICU_IRQ_DISABLE &= ~ICU_IRQ_MASK_BTDMP0;
-        btdmp_enableTransmit(0);
     }
 }
 
@@ -180,9 +175,10 @@ void gbaa_updateMixer(void)
     s16 left = 0;
     s16 right = 0;
 
+    gDspIpc.sampleCountLo++;
+
     if (!sPaused)
     {
-        gDspIpc.sampleCountLo++;
         gbat_updateDirectSoundTimer(&sTimers[0]);
         gbat_updateDirectSoundTimer(&sTimers[1]);
 
