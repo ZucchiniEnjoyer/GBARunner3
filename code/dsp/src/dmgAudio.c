@@ -19,7 +19,8 @@ static vu16 sFrameSeqStep;
 static vu16 sChannelLengthCounter[4];
 static vu16 sChannelUseLen[4];
 static vu16 sChannelFreq[4];
-static vu16 sChannel3Volume;
+// 0 = 0% (mute), 1 = 100%, 2 = 50%, 3 = 25%, 4 = 75% (consecutive 0..4, no stride-4 switch!)
+static vu16 sChannel3VolMode;
 
 static vu16 sChannel1Duty;
 static vu16 sChannel2Duty;
@@ -87,7 +88,7 @@ static void resetRegistersKeepWaveRam(void)
         sChannelUseLen[i] = FALSE;
         sChannelFreq[i] = 0;
     }
-    sChannel3Volume = 0;
+    sChannel3VolMode = 0;
 
     sChannel1Duty = 0;
     sChannel2Duty = 0;
@@ -121,15 +122,15 @@ static void resetRegistersKeepWaveRam(void)
     sChannel4Hi = 0;
 
     gbat_initTimer(&sChannel1Timer);
-    sChannel1Timer.reload = (u16)(-16 * 2048);
+    sChannel1Timer.reload = (u16)(-(s16)(2048u << 4));
     sChannel1Timer.control = GBAT_CONTROL_ENABLED;
 
     gbat_initTimer(&sChannel2Timer);
-    sChannel2Timer.reload = (u16)(-16 * 2048);
+    sChannel2Timer.reload = (u16)(-(s16)(2048u << 4));
     sChannel2Timer.control = GBAT_CONTROL_ENABLED;
 
     gbat_initTimer(&sChannel3Timer);
-    sChannel3Timer.reload = (u16)(-8 * 2048);
+    sChannel3Timer.reload = (u16)(-(s16)(2048u << 3));
     sChannel3Timer.control = GBAT_CONTROL_ENABLED;
 
     // 512 Hz frame sequencer timer (16.777216 MHz / 32768 = 512 Hz)
@@ -159,13 +160,13 @@ static void updateChannelFreq(u16 channel)
     switch (channel)
     {
         case 0:
-            sChannel1Timer.reload = (u16)(-16 * (2048 - sChannelFreq[0]));
+            sChannel1Timer.reload = (u16)(-(s16)((2048u - sChannelFreq[0]) << 4));
             break;
         case 1:
-            sChannel2Timer.reload = (u16)(-16 * (2048 - sChannelFreq[1]));
+            sChannel2Timer.reload = (u16)(-(s16)((2048u - sChannelFreq[1]) << 4));
             break;
         case 2:
-            sChannel3Timer.reload = (u16)(-8 * (2048 - sChannelFreq[2]));
+            sChannel3Timer.reload = (u16)(-(s16)((2048u - sChannelFreq[2]) << 3));
             break;
         default:
             break;
@@ -239,15 +240,17 @@ static void frameSeqUpdate(void)
     sFrameSeqStep = (sFrameSeqStep + 1) & 7;
 }
 
+static const u16 sDutyMasks[4] =
+{
+    0x0080u, // 12.5%: step == 7
+    0x0081u, // 25.0%: step == 0 || step == 7
+    0x00E1u, // 50.0%: step == 0 || step >= 5
+    0x007Eu  // 75.0%: step != 0 && step != 7
+};
+
 static u16 evalDutyHigh(u16 duty, u16 step)
 {
-    switch (duty)
-    {
-        case 0: return step == 7;
-        case 1: return step == 0 || step == 7;
-        case 2: return step == 0 || step >= 5;
-        default: return step != 0 && step != 7;
-    }
+    return (sDutyMasks[duty & 3u] >> (step & 7u)) & 1u;
 }
 
 static void updateChannel1(void)
@@ -303,19 +306,18 @@ static void updateChannel3(void)
     if (!(ptr & 1))
         samps >>= 4;
 
-    // Centered signed wave sample in [-15..+15] scaled by wave volume (0, 4, 8, 12, 16)
-    // Use shift-and-add (avoids llvm-teak i40 mul ISel failure on volatile globals)
+    // Centered signed wave sample in [-15..+15] scaled by wave volume mode (0..4)
     s16 nib = (s16)(samps & 0xFu);
     s16 centered = (s16)((nib << 1) - 15);
-    u16 ch3Vol = sChannel3Volume;
-    if (ch3Vol == 16u)
+    u16 mode = sChannel3VolMode;
+    if (mode == 1u)
         sChannel3Sample = centered;
-    else if (ch3Vol == 12u)
-        sChannel3Sample = (s16)(((centered << 1) + centered) >> 2);
-    else if (ch3Vol == 8u)
+    else if (mode == 2u)
         sChannel3Sample = (s16)(centered >> 1);
-    else if (ch3Vol == 4u)
+    else if (mode == 3u)
         sChannel3Sample = (s16)(centered >> 2);
+    else if (mode == 4u)
+        sChannel3Sample = (s16)(((centered << 1) + centered) >> 2);
     else
         sChannel3Sample = 0;
 
@@ -334,7 +336,7 @@ static void updateChannel4(void)
     if (sChannel4ShiftFreq >= 14)
         return;
 
-    u32 cycles = (u32)(sChannel4Div ? (sChannel4Div * 2) : 1);
+    u32 cycles = (u32)(sChannel4Div ? (sChannel4Div << 1) : 1u);
     cycles <<= (sChannel4ShiftFreq + 12);
 
     u32 counter = ((u32)sChannel4CounterHi << 16) | (u32)sChannel4CounterLo;
@@ -443,7 +445,18 @@ void dmga_sample(s16* pSamp)
 void dmga_writeReg(u16 reg, u16 val)
 {
     val &= 0xFFu;
-    if (!sMasterEnable && reg != 0x84 && reg < 0x90)
+    if (reg >= 0x90u && reg <= 0x9Fu)
+    {
+        u16 bankOffset = (u16)((1u - sChannel3CurPlayBank) << 3);
+        vu16* waveData = &sChannel3WaveData[bankOffset + ((reg & 0xFu) >> 1)];
+        if (reg & 1u)
+            *waveData = (*waveData & 0x00FFu) | (val << 8);
+        else
+            *waveData = (*waveData & 0xFF00u) | val;
+        return;
+    }
+
+    if (!sMasterEnable && reg != 0x84u)
         return;
 
     switch (reg)
@@ -525,19 +538,9 @@ void dmga_writeReg(u16 reg, u16 val)
             break;
         case 0x73: // NR32
             if (val & 0x80u)
-                sChannel3Volume = 12; // 75%
+                sChannel3VolMode = 4u; // 75%
             else
-            {
-                u16 vol = (val >> 5) & 3u;
-                if (vol == 0)
-                    sChannel3Volume = 0;
-                else if (vol == 1)
-                    sChannel3Volume = 16;
-                else if (vol == 2)
-                    sChannel3Volume = 8;
-                else
-                    sChannel3Volume = 4;
-            }
+                sChannel3VolMode = (val >> 5) & 3u; // 0=0%, 1=100%, 2=50%, 3=25%
             break;
         case 0x74: // NR33
             sChannelFreq[2] = (sChannelFreq[2] & 0x700u) | val;
@@ -609,31 +612,6 @@ void dmga_writeReg(u16 reg, u16 val)
             }
             break;
 
-        case 0x90:
-        case 0x91:
-        case 0x92:
-        case 0x93:
-        case 0x94:
-        case 0x95:
-        case 0x96:
-        case 0x97:
-        case 0x98:
-        case 0x99:
-        case 0x9A:
-        case 0x9B:
-        case 0x9C:
-        case 0x9D:
-        case 0x9E:
-        case 0x9F:
-        {
-            u16 bankOffset = (1u - sChannel3CurPlayBank) * 8u;
-            vu16* waveData = &sChannel3WaveData[bankOffset + ((reg & 0xFu) >> 1)];
-            if (reg & 1u)
-                *waveData = (*waveData & 0x00FFu) | (val << 8);
-            else
-                *waveData = (*waveData & 0xFF00u) | val;
-            break;
-        }
         default:
             break;
     }

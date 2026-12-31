@@ -9,6 +9,7 @@
 #include "GbaSoundDefinitions.h"
 #include "GbaSoundIpcCommand.h"
 #include "GbaSound.h"
+#include "GbaSound9.h"
 #include "Dsp/GbaSoundDsp.h"
 
 [[gnu::section(".ewram.bss"), gnu::aligned(32)]]

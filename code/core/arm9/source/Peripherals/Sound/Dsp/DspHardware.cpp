@@ -101,7 +101,10 @@ static void dspSetCoreResetOff(u16 repIrqMask)
 
 void dsp_powerOff(void)
 {
-    DSP_REG_PMASK = 0xFFFFu;
+    if ((DSP_REG_SCFG_EXT & DSP_SCFG_EXT_DSP) && (DSP_REG_SCFG_CLK & DSP_SCFG_CLK_DSP))
+    {
+        DSP_REG_PMASK = 0xFFFFu;
+    }
     DSP_REG_SCFG_RST = DSP_SCFG_RST_APPLY;
     DSP_REG_SCFG_CLK &= ~DSP_SCFG_CLK_DSP;
 }
