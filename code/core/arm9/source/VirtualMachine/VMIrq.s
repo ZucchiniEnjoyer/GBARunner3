@@ -28,6 +28,11 @@ arm_func emu_hblankIrqReturn
     tst r4, #(1 << 16) // ARM7 IRQ
         bne emu_arm7Irq
 arm_func emu_arm7IrqReturn
+#ifndef GBAR3_TEST
+    tst r4, #(1 << 24) // DSP IRQ
+        bne emu_dspIrq
+arm_func emu_dspIrqReturn
+#endif
     tst r4, #1 // VBLANK IRQ
         bne emu_vblankIrq
 arm_func emu_vblankIrqReturn

@@ -7,6 +7,7 @@
 #include "GbaSoundIpcService.h"
 
 extern "C" bool arm7_isMenuAudioPaused(void);
+extern "C" u32 arm7_setDspAudioMode(bool enabled);
 
 void GbaSoundIpcService::OnMessageReceived(u32 data)
 {
@@ -67,6 +68,13 @@ void GbaSoundIpcService::OnMessageReceived(u32 data)
                 gbas_setSoundCntHLo(value & 0xFF);
                 gbas_setSoundCntHHi(value >> 8);
             }
+            break;
+        }
+        case GBA_SOUND_IPC_CMD_SET_DSP_MODE:
+        {
+            bool enable = ((data >> 3) & 1u) != 0;
+            u32 resp = arm7_setDspAudioMode(enable);
+            SendResponseMessage(resp);
             break;
         }
     }

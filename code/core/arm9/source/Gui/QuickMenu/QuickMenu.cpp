@@ -14,6 +14,7 @@
 #include "Save/Save.h"
 #include "SdCache/SdCache.h"
 #include "Peripherals/Gpio/RomGpio.h"
+#include "Peripherals/Sound/Dsp/GbaSoundDsp.h"
 #include "Application/InputMapper.h"
 #include "Application/GbaBorderService.h"
 #include "Application/GbaDisplayConfigurationService.h"
@@ -310,6 +311,11 @@ static void drawDiagnosticsBlock(QuickMenuRenderer& r, int startRow, bool isLive
     y++;
 
     r.FillRow(y, QM_PAL_NORMAL);
+    r.DrawText(1, y, "Audio:", QM_PAL_CYAN);
+    r.DrawText(8, y, gbas_dspGetStatusString(), gGbaSoundUseDsp ? QM_PAL_GREEN : QM_PAL_NORMAL);
+    y++;
+
+    r.FillRow(y, QM_PAL_NORMAL);
     r.DrawText(1, y, "Cache:", QM_PAL_CYAN);
     r.DrawText(8, y, gSdcUsingExtendedRam ? "10MB DSi Extended" : "1MB Standard",
         gSdcUsingExtendedRam ? QM_PAL_GREEN : QM_PAL_NORMAL);
@@ -432,7 +438,7 @@ static u8 getItemCountForTab(u8 tab)
 {
     switch (tab)
     {
-        case TAB_MAIN:  return 11;
+        case TAB_MAIN:  return 12;
         case TAB_VIDEO: return 9;
         case TAB_INPUT: return 10;
         case TAB_INFO:  return 0;
@@ -505,14 +511,22 @@ static void renderMenu(void)
         mini_snprintf(val, sizeof(val), "< %s >", sPresetNames[preset]);
         drawMenuRow(y++, cur == 6, "Input Preset", val, QM_PAL_NORMAL);
 
-        drawMenuRow(y++, cur == 7, "Save Settings", "[A]", QM_PAL_CYAN);
-        drawMenuRow(y++, cur == 8, "Save States", "(Stage 6)", QM_PAL_DIM);
+        const char* dspStr = Environment::IsDsiMode()
+            ? (app.runSettings.useDsiDspAudio ? "< On >" : "< Off >")
+            : "(NDS Only)";
+        u8 dspPal = Environment::IsDsiMode()
+            ? (app.runSettings.useDsiDspAudio ? QM_PAL_GREEN : QM_PAL_DIM)
+            : QM_PAL_DIM;
+        drawMenuRow(y++, cur == 7, "DSi DSP Audio", dspStr, dspPal);
 
-        drawMenuRow(y++, cur == 9, "Soft Reset GBA",
+        drawMenuRow(y++, cur == 8, "Save Settings", "[A]", QM_PAL_CYAN);
+        drawMenuRow(y++, cur == 9, "Save States", "(Stage 6)", QM_PAL_DIM);
+
+        drawMenuRow(y++, cur == 10, "Soft Reset GBA",
             sConfirm == CONFIRM_SOFT_RESET ? "CONFIRM [A]" : "[A]",
             sConfirm == CONFIRM_SOFT_RESET ? QM_PAL_WARN : QM_PAL_DIM);
 
-        drawMenuRow(y++, cur == 10, "Exit to Launcher",
+        drawMenuRow(y++, cur == 11, "Exit to Launcher",
             sConfirm == CONFIRM_EXIT ? "CONFIRM [A]" : "[A]",
             sConfirm == CONFIRM_EXIT ? QM_PAL_WARN : QM_PAL_DIM);
     }
@@ -703,13 +717,24 @@ static u32 handleItemEdit(int delta, bool isActivate, bool origCenterAndMask)
             case 6: // Input Preset
                 adjustPreset(inp, delta != 0 ? delta : 1);
                 break;
-            case 7: // Save Settings
+            case 7: // DSi DSP Audio
+                if (Environment::IsDsiMode())
+                {
+                    app.runSettings.useDsiDspAudio = !app.runSettings.useDsiDspAudio;
+                    setToast("Apply via Soft Reset GBA", QM_PAL_CYAN);
+                }
+                else
+                {
+                    setToast("DSP Audio requires DSi mode", QM_PAL_DIM);
+                }
+                break;
+            case 8: // Save Settings
                 if (isActivate) doSaveSettings();
                 break;
-            case 8: // Save States
+            case 9: // Save States
                 if (isActivate) setToast("Save States coming in Stage 6", QM_PAL_CYAN);
                 break;
-            case 9: // Soft Reset GBA
+            case 10: // Soft Reset GBA
                 if (isActivate)
                 {
                     if (sConfirm == CONFIRM_SOFT_RESET)
@@ -718,7 +743,7 @@ static u32 handleItemEdit(int delta, bool isActivate, bool origCenterAndMask)
                     setToast("Press A again to Soft Reset!", QM_PAL_WARN);
                 }
                 break;
-            case 10: // Exit to Launcher
+            case 11: // Exit to Launcher
                 if (isActivate)
                 {
                     if (sConfirm == CONFIRM_EXIT)
@@ -894,7 +919,11 @@ static u32 runQuickMenuOnMenuStack(void)
     u16 savedDispStat = DS_REG_DISPSTAT;
     DS_REG_DISPSTAT = savedDispStat & ~(1u << 4);
 
-    // 4. Pause ARM7 audio & framerate adjustment cleanly
+    // 4. Pause DSP and ARM7 audio & framerate adjustment cleanly
+    if (gGbaSoundUseDsp)
+    {
+        gbas_dspSetPaused(true);
+    }
     sysipc_setMenuPaused(true);
 
     // 5. Query hardware backlight level
@@ -1177,8 +1206,12 @@ static u32 runQuickMenuOnMenuStack(void)
         }
     }
 
-    // Resume ARM7 audio & framerate adjustment
+    // Resume ARM7 audio / framerate adjustment and Teak DSP audio
     sysipc_setMenuPaused(false);
+    if (gGbaSoundUseDsp)
+    {
+        gbas_dspSetPaused(false);
+    }
     return QM_ACTION_RESUME;
 }
 

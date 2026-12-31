@@ -105,6 +105,24 @@ arm_func dma_immTransferSafe32
     bne 1b
     pop {r4,r5,r8-r11,pc}
 
+// called from C code
+// r0 = src
+// r1 = src step (in words)
+// r2 = dstBuf (u32[4])
+arm_func dma_readSafe4Words
+    push {r4,r5,r8-r11,lr}
+    ldr r5,= dma_transferRegister
+    mov r4, #4
+1:
+    bic r8, r0, #3
+    bl memu_load32
+    str r9, [r5]
+    str r9, [r2], #4
+    add r0, r0, r1, lsl #2
+    subs r4, r4, #1
+    bne 1b
+    pop {r4,r5,r8-r11,pc}
+
 arm_func dma_dma0Transfer
     mov r0, #0
     b dma_dmaTransfer

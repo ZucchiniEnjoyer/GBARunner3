@@ -27,6 +27,7 @@
 #include "JitPatcher/JitCommon.h"
 #include "JitPatcher/JitArm.h"
 #include "Peripherals/Sound/GbaSound9.h"
+#include "Peripherals/Sound/Dsp/GbaSoundDsp.h"
 #include "Peripherals/Gpio/RomGpio.h"
 #include "Patches/HarvestMoonPatches.h"
 #include "Patches/BadMixerPatch.h"
@@ -533,9 +534,10 @@ extern "C" void gbaRunnerMain(int argc, char* argv[])
     memset(emu_ioRegisters, 0, sizeof(emu_ioRegisters));
     memu_initializeArmDispatchTable();
     vm_initializeUndefinedArmTable();
+    const auto& runSettings = gAppSettingsService.GetAppSettings().runSettings;
     setupJit();
     dma_init();
-    gbas_init();
+    gbas_init(runSettings.useDsiDspAudio);
     dc_flushRange((void*)ROM_LINEAR_DS_ADDRESS, ROM_LINEAR_SIZE);
     dc_flushRange(gGbaBios, sizeof(gGbaBios));
     ic_invalidateAll();
@@ -548,11 +550,15 @@ extern "C" void gbaRunnerMain(int argc, char* argv[])
     input_applySettings(gAppSettingsService.GetAppSettings().inputSettings);
     qm_init();
 
-    rtos_setIrqMask(RTOS_IRQ_VBLANK | RTOS_IRQ_IPC_SYNC);
+    u32 irqMask = RTOS_IRQ_VBLANK | RTOS_IRQ_IPC_SYNC;
+    if (gGbaSoundUseDsp)
+    {
+        irqMask |= (1u << 24);
+    }
+    rtos_setIrqMask(irqMask);
     rtos_ackIrqMask(~0u);
     REG_IME = 1;
     gfx_setVBlankIrqEnabled(true);
-    const auto& runSettings = gAppSettingsService.GetAppSettings().runSettings;
     VirtualMachine virtualMachine
     {
         runSettings.skipBiosIntro ? (void*)&emu_resetVectorSkipBootAnimation : &gGbaBios[0],
@@ -647,7 +653,7 @@ extern "C"
 
     dma_reset();
     gpio_resetState();
-    gbas_init();
+    gbas_init(runSettings.useDsiDspAudio);
     dc_flushRange(&gGbaSoundShared, sizeof(gGbaSoundShared));
     dc_flushRange((void*)0x02000000, 256 * 1024);
     dc_flushRange((void*)0x03000000, 32 * 1024);
@@ -660,7 +666,12 @@ extern "C"
     // Unpause ARM7 audio & framerate adjustment now that sound & display are freshly initialized
     sysipc_setMenuPaused(false);
 
-    rtos_setIrqMask(RTOS_IRQ_VBLANK | RTOS_IRQ_IPC_SYNC);
+    u32 irqMask = RTOS_IRQ_VBLANK | RTOS_IRQ_IPC_SYNC;
+    if (gGbaSoundUseDsp)
+    {
+        irqMask |= (1u << 24);
+    }
+    rtos_setIrqMask(irqMask);
     rtos_ackIrqMask(~0u);
     REG_IME = 1;
     gfx_setVBlankIrqEnabled(true);

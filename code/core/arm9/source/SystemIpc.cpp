@@ -10,6 +10,7 @@
 #include "Emulator/IoRegisters.h"
 #include "VirtualMachine/VMDtcm.h"
 #include "Application/InputMapper.h"
+#include "Peripherals/Sound/Dsp/GbaSoundDsp.h"
 #include "SystemIpcCommand.h"
 #include "IpcChannels.h"
 #include "SystemIpc.h"
@@ -72,6 +73,11 @@ u32 sysipc_setBacklightLevel(u32 level)
 
 void sysipc_exitToLauncher(void)
 {
+    if (gGbaSoundUseDsp)
+    {
+        gbas_dspShutdown();
+    }
+
     sendSystemIpcMessage(SYSTEM_IPC_CMD_EXIT_TO_LAUNCHER, 0);
 
     REG_IME = 0;
@@ -86,6 +92,12 @@ void sysipc_exitToLauncher(void)
 
 static u32 enterSleep(u32 arm9SleepState, u16 gbaWakeKeyCnt)
 {
+    bool shouldPauseDsp = (gGbaSoundUseDsp != 0) && !gbas_dspIsPaused();
+    if (shouldPauseDsp)
+    {
+        gbas_dspSetPaused(true);
+    }
+
     u32 savedIe = REG_IE;
     u32 savedIme = REG_IME;
     u16 savedPowCnt = REG_POWCNT;
@@ -129,6 +141,11 @@ static u32 enterSleep(u32 arm9SleepState, u16 gbaWakeKeyCnt)
     gSystemShared.arm9ToArm7.arm9State = ARM9_SLEEP_AWAKE;
     dc_flushRange(&gSystemShared.arm9ToArm7, sizeof(gSystemShared.arm9ToArm7));
     dc_drainWriteBuffer();
+
+    if (shouldPauseDsp)
+    {
+        gbas_dspSetPaused(false);
+    }
 
     return wakeupIrqMask;
 }

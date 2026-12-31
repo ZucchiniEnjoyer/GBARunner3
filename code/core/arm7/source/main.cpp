@@ -32,7 +32,10 @@
 #define ARM7_REG_KEYCNT                 (*(vu16*)0x04000132)
 #define ARM7_REG_KEYXY                  (*(vu16*)0x04000136)
 #define ARM7_REG_SNDEXCNT               (*(vu16*)0x04004700)
+#define SNDEXCNT_ENABLE_BIT             (1u << 15)
 #define SNDEXCNT_MUTE_BIT               (1u << 14)
+#define SNDEXCNT_FREQ_47KHZ_BIT         (1u << 13)
+#define SNDEXCNT_RATIO_MASK             0x000Fu
 
 #define LID_SLEEP_DEBOUNCE_FRAMES       10
 #define SLEEP_SAVE_FLUSH_TIMEOUT_FRAMES 120
@@ -57,6 +60,7 @@ static u32 sLidClosedFrames = 0;
 static u32 sSaveFlushWaitFrames = 0;
 static u32 sRtcUpdateFrameCounter = 0;
 static volatile bool sMenuAudioPaused = false;
+static volatile bool sDspAudioActive = false;
 static u32 sMenuSavedSoundCnt = 0;
 static u16 sMenuSavedSndExCnt = 0;
 
@@ -228,6 +232,45 @@ extern "C" bool arm7_isMenuAudioPaused(void)
     return sMenuAudioPaused;
 }
 
+extern "C" u32 arm7_setDspAudioMode(bool enabled)
+{
+    sDspAudioActive = enabled;
+
+    if (enabled)
+    {
+        gbas_setPaused(true);
+        sndt_pause();
+        gbs_pause();
+    }
+
+    if (!isDSiMode())
+    {
+        return 0;
+    }
+
+    u16 cur = sMenuAudioPaused ? sMenuSavedSndExCnt : ARM7_REG_SNDEXCNT;
+    // Preserve bit 13 (32.7kHz vs 47.6kHz Codec PLL rate) and switch mix ratio:
+    //   0 = 0/8 ARM7 + 8/8 DSP (100% DSP)
+    //   8 = 8/8 ARM7 + 0/8 DSP (100% ARM7)
+    u16 newSndEx = static_cast<u16>((cur & ~(SNDEXCNT_RATIO_MASK | SNDEXCNT_MUTE_BIT)) |
+                                    SNDEXCNT_ENABLE_BIT |
+                                    (enabled ? 0u : 8u));
+    sMenuSavedSndExCnt = newSndEx;
+    sMenuSavedSoundCnt = (1u << 15) | 127u;
+
+    if (sMenuAudioPaused)
+    {
+        ARM7_REG_SNDEXCNT = static_cast<u16>(newSndEx | SNDEXCNT_MUTE_BIT);
+    }
+    else
+    {
+        REG_SOUNDCNT = (1u << 15) | 127u;
+        ARM7_REG_SNDEXCNT = newSndEx;
+    }
+
+    return (newSndEx & SNDEXCNT_FREQ_47KHZ_BIT) ? 1u : 0u;
+}
+
 extern "C" void arm7_setMenuPaused(bool paused)
 {
     if (paused)
@@ -236,9 +279,12 @@ extern "C" void arm7_setMenuPaused(bool paused)
             return;
 
         fps_stopFramerateAdjustment();
-        gbas_setPaused(true);
-        sndt_pause();
-        gbs_pause();
+        if (!sDspAudioActive)
+        {
+            gbas_setPaused(true);
+            sndt_pause();
+            gbs_pause();
+        }
 
         sMenuSavedSoundCnt = REG_SOUNDCNT;
         REG_SOUNDCNT = 0;
@@ -264,9 +310,12 @@ extern "C" void arm7_setMenuPaused(bool paused)
         }
         REG_SOUNDCNT = sMenuSavedSoundCnt;
 
-        gbs_resume();
-        sndt_resume();
-        gbas_setPaused(false);
+        if (!sDspAudioActive)
+        {
+            gbs_resume();
+            sndt_resume();
+            gbas_setPaused(false);
+        }
         fps_startFramerateAdjustment();
         sMenuAudioPaused = false;
     }
@@ -521,9 +570,12 @@ static void performHardwareSleep(system_shared_t* shared)
     if (!wasMenuPaused)
     {
         fps_stopFramerateAdjustment();
-        gbas_setPaused(true);
-        sndt_pause();
-        gbs_pause();
+        if (!sDspAudioActive)
+        {
+            gbas_setPaused(true);
+            sndt_pause();
+            gbs_pause();
+        }
 
         savedSoundCnt = REG_SOUNDCNT;
         REG_SOUNDCNT = 0;
@@ -670,9 +722,12 @@ static void performHardwareSleep(system_shared_t* shared)
     // 5. Resume sound synthesis and framerate adjustment now that ARM9 & LCD are running
     if (!wasMenuPaused)
     {
-        gbs_resume();
-        sndt_resume();
-        gbas_setPaused(false);
+        if (!sDspAudioActive)
+        {
+            gbs_resume();
+            sndt_resume();
+            gbas_setPaused(false);
+        }
         fps_startFramerateAdjustment();
     }
 

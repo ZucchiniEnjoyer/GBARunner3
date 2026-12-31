@@ -47,6 +47,7 @@ SOURCES		:=	source \
 				source/Peripherals/Graphics \
 				source/Peripherals/Interrupts \
 				source/Peripherals/Sound \
+				source/Peripherals/Sound/Dsp \
 				source/Save \
 				source/SdCache \
 				source/VirtualMachine \
@@ -60,6 +61,10 @@ INCLUDES	:=	include source ../common ../../libs/mini-printf
 #---------------------------------------------------------------------------------
 ARCH	:=	-marm -mthumb-interwork -march=armv5te -mtune=arm946e-s \
 			-DLIBTWL_ARM9 -DARM9 #-DGBAR3_IRQ_YIELDING
+
+ifneq ($(wildcard $(CURDIR)/data/gba_audio_dsp.tlf)$(wildcard $(CURDIR)/../data/gba_audio_dsp.tlf),)
+ARCH	+=	-DGBAR3_HAS_DSP_FIRMWARE
+endif
 
 CFLAGS	:=	-g -Wall -O2\
 			 -fomit-frame-pointer\
@@ -158,6 +163,10 @@ $(OUTPUT).elf	:	$(OFILES)
 %.bin: %.elf
 	@$(OBJCOPY) -O binary $< $@
 	@echo built ... $(notdir $@)
+
+%.tlf.o	:	%.tlf
+	@echo $(notdir $<)
+	@$(bin2o)
  
 
 -include $(DEPENDS)

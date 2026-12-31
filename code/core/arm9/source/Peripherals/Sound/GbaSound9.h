@@ -7,7 +7,7 @@ extern gbas_shared_t gGbaSoundShared;
 extern "C" {
 #endif
 
-void gbas_init(void);
+void gbas_init(bool useDsiDspAudio);
 void gbas_writeSoundRegister(u32 address, u32 value, u32 length);
 
 #ifdef __cplusplus

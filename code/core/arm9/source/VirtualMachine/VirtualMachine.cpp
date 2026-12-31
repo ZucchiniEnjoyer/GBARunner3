@@ -5,6 +5,9 @@
 #include "VirtualMachine.h"
 
 extern "C" u32 vm_run(void* startAddress, const context_t* context, context_t* storeContext);
+#ifndef GBAR3_TEST
+extern "C" volatile u32 gGbaSoundUseDsp;
+#endif
 
 u32 VirtualMachine::Run(const context_t* context)
 {
@@ -25,5 +28,11 @@ u32 VirtualMachine::Run(const context_t* context)
     vm_hwIrqMask = 0;
     vm_emulatedIfImeIe = 0;
     vm_forcedIrqMask = RTOS_IRQ_GX_FIFO | RTOS_IRQ_VBLANK | RTOS_IRQ_IPC_SYNC;
+#ifndef GBAR3_TEST
+    if (gGbaSoundUseDsp)
+    {
+        vm_forcedIrqMask |= (1u << 24);
+    }
+#endif
     return vm_run(_startAddress, context, &_storeContext);
 }

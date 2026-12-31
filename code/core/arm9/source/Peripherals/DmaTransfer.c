@@ -8,6 +8,9 @@
 #include "SdCache/SdCache.h"
 #include "MemoryEmulator/HiCodeCacheMapping.h"
 #include "Peripherals/Sound/GbaSound9.h"
+#ifndef GBAR3_TEST
+#include "Peripherals/Sound/Dsp/GbaSoundDsp.h"
+#endif
 #include "VirtualMachine/VMNestedIrq.h"
 #include "GbaDma.h"
 #include "MemoryEmulator/RomDefs.h"
@@ -22,6 +25,7 @@ extern void dma_immTransferSafe16(u32 src, u32 dst, u32 byteCount, int srcStep, 
 extern void dma_immTransferSafe16BadSrc(u32 dst, u32 byteCount, int dstStep);
 extern void dma_immTransferSafe32(u32 src, u32 dst, u32 byteCount, int srcStep, int dstStep);
 extern void dma_immTransferSafe32BadSrc(u32 dst, u32 byteCount, int dstStep);
+extern void dma_readSafe4Words(u32 src, int srcStep, u32* dstBuf);
 
 extern u32 dma_transferRegister;
 extern s8 dma_stepTable[4];
@@ -459,14 +463,70 @@ ITCM_CODE void dma_dmaSound(u32 channel)
     }
 }
 
+#ifndef GBAR3_TEST
+void dma_dmaSoundDsp(u32 channel)
+{
+    if (!(dma_state.dmaFlags & DMA_FLAG_SOUND(channel)))
+        return;
+
+    u32 chIdx = channel - 1u;
+    if (!gbas_dspIsDmaRequested(chIdx))
+        return;
+
+    GbaDmaChannel* dmaIoBase = (channel == 1u)
+        ? (GbaDmaChannel*)&emu_ioRegisters[GBA_REG_OFFS_DMA1SAD]
+        : (GbaDmaChannel*)&emu_ioRegisters[GBA_REG_OFFS_DMA2SAD];
+
+    u32 control = dmaIoBase->control;
+    u32 src = dma_state.channels[channel].curSrc;
+    int srcStep = getSrcStep(control);
+    if (__builtin_expect(src >= 0x02000000u, true))
+    {
+        dma_state.channels[channel].curSrc += srcStep * 16;
+        u32 dst = dma_state.channels[channel].curDst & ~3u;
+        if (dst == (0x04000000u + GBA_REG_OFFS_FIFO_A) || dst == (0x04000000u + GBA_REG_OFFS_FIFO_B))
+        {
+            u32 words[4];
+            dma_readSafe4Words(src, srcStep, words);
+            u32 fifoCh = (dst == (0x04000000u + GBA_REG_OFFS_FIFO_B)) ? 1u : 0u;
+            gbas_dspWriteFifoDmaBurst(fifoCh, chIdx, words);
+        }
+        else
+        {
+            dma_immTransferSafe32(src, dst, 16, srcStep, 0);
+            gbas_dspClearDmaReq(chIdx);
+        }
+    }
+    else
+    {
+        gbas_dspClearDmaReq(chIdx);
+    }
+
+    triggerDmaIrqIfEnabled(channel, control);
+    if (__builtin_expect(!(control & GBA_DMA_CONTROL_REPEAT), false))
+    {
+        dmaIoBase->control = control & ~GBA_DMA_CONTROL_ENABLED;
+        dma_state.dmaFlags &= ~DMA_FLAG_SOUND(channel);
+    }
+}
+#endif
+
 ITCM_CODE static void dmaStartSound(int channel, GbaDmaChannel* dmaIoBase, u32 value)
 {
     dmaIoBase->control = value;
     dma_state.dmaFlags |= DMA_FLAG_SOUND(channel);
-    vm_forcedIrqMask |= 1 << 16; // arm7 irq
     dma_state.channels[channel].curSrc = dmaIoBase->src;
     dma_state.channels[channel].curDst = dmaIoBase->dst;
 
+#ifndef GBAR3_TEST
+    if (gGbaSoundUseDsp)
+    {
+        gbas_dspClearDmaReq((u32)(channel - 1));
+        return;
+    }
+#endif
+
+    vm_forcedIrqMask |= 1 << 16; // arm7 irq
     if (channel == 1)
     {
         emu_soundDma1JumpInstruction = soundDma1JumpInstruction;

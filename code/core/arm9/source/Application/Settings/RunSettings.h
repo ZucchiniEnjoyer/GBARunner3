@@ -43,4 +43,7 @@ public:
 
     /// @brief Specifies whether ROM blocks should be sequentially preloaded into the DSi extended SD cache at startup.
     bool16 preloadRomToDsiRam = true;
+
+    /// @brief Specifies whether DSi Teak DSP hardware audio offload should be used when running in DSi mode.
+    bool16 useDsiDspAudio = true;
 };

@@ -9,6 +9,7 @@
 #include "GbaSoundDefinitions.h"
 #include "GbaSoundIpcCommand.h"
 #include "GbaSound.h"
+#include "Dsp/GbaSoundDsp.h"
 
 [[gnu::section(".ewram.bss"), gnu::aligned(32)]]
 gbas_shared_t gGbaSoundShared;
@@ -65,11 +66,18 @@ static void writeGbAudioReg(u32 reg, u32 val)
     }
 }
 
-void gbas_init(void)
+void gbas_init(bool useDsiDspAudio)
 {
     memset(&gGbaSoundShared, 0, sizeof(gGbaSoundShared));
     resetFifo(&gGbaSoundShared.directChannels[0]);
     resetFifo(&gGbaSoundShared.directChannels[1]);
+
+    if (gbas_dspInit(useDsiDspAudio))
+    {
+        ipc_enableArm7Irq();
+        return;
+    }
+
     ipc_sendWordDirect(
         ((((u32)&gGbaSoundShared) >> 5) << (IPC_FIFO_MSG_CHANNEL_BITS + 3)) |
         (GBA_SOUND_IPC_CMD_SETUP << IPC_FIFO_MSG_CHANNEL_BITS) |
@@ -84,6 +92,13 @@ void gbas_writeSoundRegister(u32 address, u32 value, u32 length)
     address -= 0x04000000;
     if (address >= GBA_REG_OFFS_FIFO_A && address <= (GBA_REG_OFFS_FIFO_B + 3))
     {
+        if (gGbaSoundUseDsp)
+        {
+            u32 ch = (address & 4) ? 1u : 0u;
+            gbas_dspWriteFifoMasked(ch, address & 3u, value, length);
+            return;
+        }
+
         gbas_direct_channel_t* channel;
         if (address & 4)
         {
@@ -101,37 +116,54 @@ void gbas_writeSoundRegister(u32 address, u32 value, u32 length)
     }
     else if (address >= GBA_REG_OFFS_SOUND1CNT_L && address < GBA_REG_OFFS_DMA0SAD)
     {
-        // send to the arm 7
-        while (ipc_isSendFifoFull());
-        if (length == 1)
+        if (gGbaSoundUseDsp)
         {
-            ipc_sendWordDirect(
-                ((value & 0xFF) << (IPC_FIFO_MSG_CHANNEL_BITS + 3 + 8)) |
-                ((address & 0xFF) << (IPC_FIFO_MSG_CHANNEL_BITS + 3)) |
-                (GBA_SOUND_IPC_CMD_GB_REG_WRITE_8 << IPC_FIFO_MSG_CHANNEL_BITS) |
-                IPC_CHANNEL_GBA_SOUND);
-        }
-        else if (length == 2)
-        {
-            ipc_sendWordDirect(
-                ((value & 0xFFFF) << (IPC_FIFO_MSG_CHANNEL_BITS + 3 + 8)) |
-                ((address & 0xFF) << (IPC_FIFO_MSG_CHANNEL_BITS + 3)) |
-                (GBA_SOUND_IPC_CMD_GB_REG_WRITE_16 << IPC_FIFO_MSG_CHANNEL_BITS) |
-                IPC_CHANNEL_GBA_SOUND);
+            bool syncFifoReset = false;
+            if (address <= (GBA_REG_OFFS_SOUNDCNT_H + 1) && (address + length) > (GBA_REG_OFFS_SOUNDCNT_H + 1))
+            {
+                u32 shift = ((GBA_REG_OFFS_SOUNDCNT_H + 1) - address) * 8u;
+                u32 hiByte = (value >> shift) & 0xFFu;
+                if (hiByte & ((GBA_SOUNDCNT_H_DIRECT_A_RESET | GBA_SOUNDCNT_H_DIRECT_B_RESET) >> 8))
+                {
+                    syncFifoReset = true;
+                }
+            }
+            gbas_dspWriteReg(address, value, length, syncFifoReset);
         }
         else
         {
-            ipc_sendWordDirect(
-                ((value & 0xFFFF) << (IPC_FIFO_MSG_CHANNEL_BITS + 3 + 8)) |
-                ((address & 0xFF) << (IPC_FIFO_MSG_CHANNEL_BITS + 3)) |
-                (GBA_SOUND_IPC_CMD_GB_REG_WRITE_16 << IPC_FIFO_MSG_CHANNEL_BITS) |
-                IPC_CHANNEL_GBA_SOUND);
+            // send to the arm 7
             while (ipc_isSendFifoFull());
-            ipc_sendWordDirect(
-                ((value >> 16) << (IPC_FIFO_MSG_CHANNEL_BITS + 3 + 8)) |
-                (((address + 2) & 0xFF) << (IPC_FIFO_MSG_CHANNEL_BITS + 3)) |
-                (GBA_SOUND_IPC_CMD_GB_REG_WRITE_16 << IPC_FIFO_MSG_CHANNEL_BITS) |
-                IPC_CHANNEL_GBA_SOUND);
+            if (length == 1)
+            {
+                ipc_sendWordDirect(
+                    ((value & 0xFF) << (IPC_FIFO_MSG_CHANNEL_BITS + 3 + 8)) |
+                    ((address & 0xFF) << (IPC_FIFO_MSG_CHANNEL_BITS + 3)) |
+                    (GBA_SOUND_IPC_CMD_GB_REG_WRITE_8 << IPC_FIFO_MSG_CHANNEL_BITS) |
+                    IPC_CHANNEL_GBA_SOUND);
+            }
+            else if (length == 2)
+            {
+                ipc_sendWordDirect(
+                    ((value & 0xFFFF) << (IPC_FIFO_MSG_CHANNEL_BITS + 3 + 8)) |
+                    ((address & 0xFF) << (IPC_FIFO_MSG_CHANNEL_BITS + 3)) |
+                    (GBA_SOUND_IPC_CMD_GB_REG_WRITE_16 << IPC_FIFO_MSG_CHANNEL_BITS) |
+                    IPC_CHANNEL_GBA_SOUND);
+            }
+            else
+            {
+                ipc_sendWordDirect(
+                    ((value & 0xFFFF) << (IPC_FIFO_MSG_CHANNEL_BITS + 3 + 8)) |
+                    ((address & 0xFF) << (IPC_FIFO_MSG_CHANNEL_BITS + 3)) |
+                    (GBA_SOUND_IPC_CMD_GB_REG_WRITE_16 << IPC_FIFO_MSG_CHANNEL_BITS) |
+                    IPC_CHANNEL_GBA_SOUND);
+                while (ipc_isSendFifoFull());
+                ipc_sendWordDirect(
+                    ((value >> 16) << (IPC_FIFO_MSG_CHANNEL_BITS + 3 + 8)) |
+                    (((address + 2) & 0xFF) << (IPC_FIFO_MSG_CHANNEL_BITS + 3)) |
+                    (GBA_SOUND_IPC_CMD_GB_REG_WRITE_16 << IPC_FIFO_MSG_CHANNEL_BITS) |
+                    IPC_CHANNEL_GBA_SOUND);
+            }
         }
 
         for (u32 i = 0; i < length; ++i)
@@ -144,14 +176,17 @@ void gbas_writeSoundRegister(u32 address, u32 value, u32 length)
             {
                 emu_ioRegisters[address] = value & 0x77;
 
-                if (value & (GBA_SOUNDCNT_H_DIRECT_A_RESET >> 8))
+                if (!gGbaSoundUseDsp)
                 {
-                    resetFifo(&gGbaSoundShared.directChannels[0]);
-                }
+                    if (value & (GBA_SOUNDCNT_H_DIRECT_A_RESET >> 8))
+                    {
+                        resetFifo(&gGbaSoundShared.directChannels[0]);
+                    }
 
-                if (value & (GBA_SOUNDCNT_H_DIRECT_B_RESET >> 8))
-                {
-                    resetFifo(&gGbaSoundShared.directChannels[1]);
+                    if (value & (GBA_SOUNDCNT_H_DIRECT_B_RESET >> 8))
+                    {
+                        resetFifo(&gGbaSoundShared.directChannels[1]);
+                    }
                 }
             }
             else if (address >= GBA_REG_OFFS_SOUNDBIAS && address <= (GBA_REG_OFFS_SOUNDBIAS + 3))

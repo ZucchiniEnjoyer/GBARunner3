@@ -33,6 +33,7 @@
 #define KEY_RUN_SETTINGS_SKIP_BIOS_INTRO                    "skipBiosIntro"
 #define KEY_RUN_SETTINGS_USE_DSI_EXTENDED_RAM_CACHE         "useDsiExtendedRamCache"
 #define KEY_RUN_SETTINGS_PRELOAD_ROM_TO_DSI_RAM             "preloadRomToDsiRam"
+#define KEY_RUN_SETTINGS_USE_DSI_DSP_AUDIO                  "useDsiDspAudio"
 
 #define KEY_GAME_SETTINGS                           "gameSettings"
 #define KEY_GAME_SETTINGS_SAVE_TYPE                 "saveType"
@@ -288,6 +289,7 @@ static void readRunSettings(const JsonObjectConst& json, RunSettings& runSetting
     readBoolSetting(json[KEY_RUN_SETTINGS_SKIP_BIOS_INTRO], runSettings.skipBiosIntro);
     readBoolSetting(json[KEY_RUN_SETTINGS_USE_DSI_EXTENDED_RAM_CACHE], runSettings.useDsiExtendedRamCache);
     readBoolSetting(json[KEY_RUN_SETTINGS_PRELOAD_ROM_TO_DSI_RAM], runSettings.preloadRomToDsiRam);
+    readBoolSetting(json[KEY_RUN_SETTINGS_USE_DSI_DSP_AUDIO], runSettings.useDsiDspAudio);
 }
 
 static void readGameSettings(const JsonObjectConst& json, GameSettings& gameSettings)
@@ -525,6 +527,11 @@ static void writeMenuEditableSettings(JsonDocument& json, const AppSettings& app
     inpObj[KEY_INPUT_SETTINGS_BTN_Y] = gbaButtonActionToString(inp.buttonMap[DS_BTN_Y]);
     inpObj[KEY_INPUT_SETTINGS_TURBO_SPEED] = static_cast<int>(inp.turboSpeed);
     inpObj[KEY_INPUT_SETTINGS_TOUCH_OPENS_MENU] = static_cast<bool>(inp.touchOpensMenu);
+
+    JsonObject runObj = json[KEY_RUN_SETTINGS].is<JsonObject>()
+        ? json[KEY_RUN_SETTINGS].as<JsonObject>()
+        : json.createNestedObject(KEY_RUN_SETTINGS);
+    runObj[KEY_RUN_SETTINGS_USE_DSI_DSP_AUDIO] = static_cast<bool>(appSettings.runSettings.useDsiDspAudio);
 }
 
 static void readJson(const JsonDocument& json, AppSettings& appSettings)
