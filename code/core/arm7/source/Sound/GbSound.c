@@ -743,6 +743,11 @@ void gbs_init(void)
 
     sMasterEnable = false;
 
+    for (u32 ch = 6; ch < 16; ++ch)
+    {
+        snd_stopChannel(ch);
+    }
+
     //setup timer 3 for the frame sequencer
     tmr_stop(SOUND_TIMER_SEQUENCER);
     tmr_configure(SOUND_TIMER_SEQUENCER, TMCNT_H_CLK_SYS, 0, true);

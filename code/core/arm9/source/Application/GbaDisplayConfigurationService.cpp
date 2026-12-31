@@ -158,3 +158,13 @@ void GbaDisplayConfigurationService::ApplyDisplaySettings(const DisplaySettings&
     SetupColorCorrection(displaySettings);
     SetupGbaScreenBrightness(displaySettings);
 }
+
+void GbaDisplayConfigurationService::ApplyColorCorrection(const DisplaySettings& displaySettings)
+{
+    SetupColorCorrection(displaySettings);
+}
+
+void GbaDisplayConfigurationService::ApplyBrightness(const DisplaySettings& displaySettings)
+{
+    SetupGbaScreenBrightness(displaySettings);
+}

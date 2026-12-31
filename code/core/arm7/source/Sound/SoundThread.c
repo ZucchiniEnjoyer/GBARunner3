@@ -120,6 +120,12 @@ static void startSoundChannels(void)
 
 void sndt_start(void)
 {
+    if (sStarted)
+    {
+        sndt_pause();
+        sndt_resume();
+        return;
+    }
     clearSoundBuffers();
     createEvent();
     startThread();

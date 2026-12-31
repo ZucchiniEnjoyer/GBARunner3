@@ -42,6 +42,7 @@
 #include "SystemIpc.h"
 #include "Application/GbaBorderService.h"
 #include "Application/SplashScreen.h"
+#include "Gui/QuickMenu/QuickMenu.h"
 #include "Patches/PatchSwi.h"
 #include "Patches/SelfModifyingPatches.h"
 #include "Emulator/BootAnimationSkip.h"
@@ -545,6 +546,7 @@ extern "C" void gbaRunnerMain(int argc, char* argv[])
     setupArm9Clock();
     sysipc_init();
     input_applySettings(gAppSettingsService.GetAppSettings().inputSettings);
+    qm_init();
 
     rtos_setIrqMask(RTOS_IRQ_VBLANK | RTOS_IRQ_IPC_SYNC);
     rtos_ackIrqMask(~0u);
@@ -560,4 +562,117 @@ extern "C" void gbaRunnerMain(int argc, char* argv[])
     context_t runContext { };
     virtualMachine.Run(&runContext);
     while (true);
+}
+
+extern "C"
+{
+    extern u16 gShadowPalette[512];
+    void emu_regDispCntStore(u16 newValue);
+
+    [[noreturn]] void gbaRunnerSoftReset(void)
+    {
+    REG_IME = 0;
+    rtos_setIrqMask(0);
+    rtos_ackIrqMask(~0u);
+    gfx_setVBlankIrqEnabled(false);
+    gfx_setHBlankIrqEnabled(false);
+    gfx_setVCountMatchIrqEnabled(false);
+
+    // Stop DS hardware timers TM0..TM3
+    for (u32 i = 0; i < 4; ++i)
+    {
+        *(vu16*)(0x04000102u + i * 4u) = 0;
+        *(vu16*)(0x04000100u + i * 4u) = 0;
+    }
+
+    // Reset GBA video mode back to Mode 0 (restores VRAM F & Mode 0..2 load/store handlers)
+    emu_regDispCntStore(0);
+
+    // Clear Main 2D graphics registers (BG0..3, scroll, affine, windows, mosaic, blend)
+    for (u32 off = 0x008; off <= 0x054; off += 2)
+    {
+        *(vu16*)(0x04000000u + off) = 0;
+    }
+    REG_DISPCNT = 0x10000;
+
+    // Clear GBA palettes, shadow palette, OAM, EWRAM, IWRAM, VRAM, and IO registers
+    memset((void*)GFX_PLTT_BG_MAIN, 0, 512);
+    memset((void*)GFX_PLTT_OBJ_MAIN, 0, 512);
+    memset(gShadowPalette, 0, sizeof(gShadowPalette));
+    for (u32 i = 0; i < 128; ++i)
+    {
+        GFX_OAM_MAIN[i * 4 + 0] = 0x0200;
+        GFX_OAM_MAIN[i * 4 + 1] = 0;
+        GFX_OAM_MAIN[i * 4 + 2] = 0;
+    }
+    memset((void*)0x02000000, 0, 256 * 1024);
+    memset((void*)0x03000000, 0, 32 * 1024);
+    memset((void*)GFX_BG_MAIN, 0, 64 * 1024);
+    memset((void*)((u32)GFX_BG_MAIN + 0x40000), 0, 128 * 1024);
+    memset((void*)GFX_OBJ_MAIN, 0, 32 * 1024);
+    memset(emu_ioRegisters, 0, sizeof(emu_ioRegisters));
+
+    // Re-apply current display & border settings cleanly
+    const auto& displaySettings = gAppSettingsService.GetAppSettings().displaySettings;
+    if (displaySettings.enableCenterAndMask)
+    {
+        mem_setVramCMapping(MEM_VRAM_C_LCDC);
+        mem_setVramDMapping(MEM_VRAM_D_LCDC);
+        for (u32 i = 0; i < 128; ++i)
+        {
+            GFX_OAM_SUB[i * 4 + 0] = 0x0200;
+            GFX_OAM_SUB[i * 4 + 1] = 0;
+            GFX_OAM_SUB[i * 4 + 2] = 0;
+        }
+        memset((void*)0x06840000, 0, 128 * 1024);
+        memset((void*)0x06860000, 0, 128 * 1024);
+    }
+    else
+    {
+        REG_DISPCAPCNT = 0;
+        REG_DISPCNT_SUB = 0x10000;
+    }
+    gGbaDisplayConfigurationService.ApplyDisplaySettings(displaySettings);
+    if (displaySettings.enableCenterAndMask)
+    {
+        gGbaBorderService.SetupBorder(displaySettings.borderImage, gRomHeader.gameCode);
+    }
+
+    // Reset WRAM/VRAM JIT bits (keep static ROM JIT bits since static ROM is already patched)
+    const auto& runSettings = gAppSettingsService.GetAppSettings().runSettings;
+    if (runSettings.enableJit && (!runSettings.jitPatchAddresses || runSettings.jitPatchAddressCount == 0))
+    {
+        jit_resetWramAndVram();
+    }
+
+    dma_reset();
+    gpio_resetState();
+    gbas_init();
+    dc_flushRange(&gGbaSoundShared, sizeof(gGbaSoundShared));
+    dc_flushRange((void*)0x02000000, 256 * 1024);
+    dc_flushRange((void*)0x03000000, 32 * 1024);
+    dc_drainWriteBuffer();
+    ic_invalidateAll();
+
+    input_applySettings(gAppSettingsService.GetAppSettings().inputSettings);
+    qm_init();
+
+    // Unpause ARM7 audio & framerate adjustment now that sound & display are freshly initialized
+    sysipc_setMenuPaused(false);
+
+    rtos_setIrqMask(RTOS_IRQ_VBLANK | RTOS_IRQ_IPC_SYNC);
+    rtos_ackIrqMask(~0u);
+    REG_IME = 1;
+    gfx_setVBlankIrqEnabled(true);
+
+    VirtualMachine virtualMachine
+    {
+        runSettings.skipBiosIntro ? (void*)&emu_resetVectorSkipBootAnimation : &gGbaBios[0],
+        &gGbaBios[0x140 >> 2],
+        &gGbaBios[0x128 >> 2]
+    };
+    context_t runContext { };
+    virtualMachine.Run(&runContext);
+    while (true);
+    }
 }

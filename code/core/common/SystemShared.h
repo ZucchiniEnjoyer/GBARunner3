@@ -8,6 +8,10 @@
 #define ARM9_SLEEP_HALTED_LID   1
 #define ARM9_SLEEP_GBA_STOP     2
 
+#define BATTERY_FLAG_DSI_MODE   (1u << 15)
+#define BATTERY_FLAG_CHARGING   (1u << 7)
+#define BATTERY_LEVEL_MASK      0x000Fu
+
 typedef struct
 {
     volatile u32 arm7Cmd;

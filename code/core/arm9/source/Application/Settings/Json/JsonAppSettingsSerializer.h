@@ -12,4 +12,5 @@ class JsonAppSettingsSerializer
     StaticJsonDocument<JSON_RESERVED_SIZE> _jsonDocument;
 public:
     bool TryDeserialize(const TCHAR* filePath, AppSettings& appSettings);
+    bool TrySerialize(const TCHAR* filePath, const AppSettings& appSettings);
 };

@@ -11,6 +11,8 @@
 gIrqYieldingEnabled:
     .word 0
 
+.global vm_nestedIrqLevel
+vm_nestedIrqLevel:
 nestedIrqLevel:
     .word 0
 

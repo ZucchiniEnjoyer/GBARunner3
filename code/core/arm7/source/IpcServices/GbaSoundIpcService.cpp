@@ -6,6 +6,8 @@
 #include "GbaIoRegOffsets.h"
 #include "GbaSoundIpcService.h"
 
+extern "C" bool arm7_isMenuAudioPaused(void);
+
 void GbaSoundIpcService::OnMessageReceived(u32 data)
 {
     auto cmd = static_cast<GbaSoundIpcCommand>(data & 0x7);
@@ -16,6 +18,12 @@ void GbaSoundIpcService::OnMessageReceived(u32 data)
             auto sharedData = reinterpret_cast<gbas_shared_t*>((data >> 3) << 5);
             gbas_init(sharedData);
             sndt_start();
+            if (arm7_isMenuAudioPaused())
+            {
+                gbas_setPaused(true);
+                sndt_pause();
+                gbs_pause();
+            }
             SendResponseMessage(0);
             break;
         }

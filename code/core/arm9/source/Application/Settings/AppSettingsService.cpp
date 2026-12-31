@@ -10,3 +10,8 @@ bool AppSettingsService::TryLoadAppSettings(const TCHAR* settingsFilePath)
 {
     return _appSettingsSerializer->TryDeserialize(settingsFilePath, _appSettings);
 }
+
+bool AppSettingsService::TrySaveAppSettings(const TCHAR* settingsFilePath)
+{
+    return _appSettingsSerializer->TrySerialize(settingsFilePath, _appSettings);
+}

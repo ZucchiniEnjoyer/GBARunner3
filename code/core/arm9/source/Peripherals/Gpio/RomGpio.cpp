@@ -266,6 +266,23 @@ extern "C" bool rtc_isEnabled(void)
     return sRtcEnabled;
 }
 
+extern "C" void gpio_resetState(void)
+{
+    sGpioData = 0;
+    sGpioDirection = 0;
+    sGpioControl = 0;
+    gRomGpioReadEnabled = 0;
+
+    sRtcTransferState = 0;
+    sRtcBits = 0;
+    sRtcBitCount = 0;
+    sRtcCommand = 0;
+    sRtcCommandActive = 0;
+    sRtcBytesLeft = 0;
+    sRtcWriteIndex = 0;
+    sRtcControl = RTC_CONTROL_24HOUR;
+}
+
 static void refreshDateTimeForRead(void)
 {
     rtc_getCurrentDateTimeBcd(sRtcReadBuf);

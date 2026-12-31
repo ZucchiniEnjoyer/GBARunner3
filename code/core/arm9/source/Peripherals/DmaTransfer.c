@@ -180,6 +180,29 @@ void dma_init(void)
     emu_soundDma2JumpInstruction = 0;
 }
 
+void dma_reset(void)
+{
+    memset(&dma_state, 0, sizeof(dma_state));
+
+    emu_hblankDmaSkipInstruction = hblankDmaSkipInstruction;
+    emu_hblankDmaJumpInstructions[0] = 0;
+    emu_hblankDmaJumpInstructions[1] = 0;
+    emu_hblankDmaJumpInstructions[2] = 0;
+    emu_hblankDmaJumpInstructions[3] = 0;
+
+    emu_vblankDmaJumpInstruction = 0;
+    emu_vblankDmaJumpInstructions[0] = 0;
+    emu_vblankDmaJumpInstructions[1] = 0;
+    emu_vblankDmaJumpInstructions[2] = 0;
+    emu_vblankDmaJumpInstructions[3] = 0;
+
+    emu_soundDma1JumpInstruction = 0;
+    emu_soundDma2JumpInstruction = 0;
+
+    vm_forcedIrqMask &= ~(1 << 1);
+    gfx_setHBlankIrqEnabled(false);
+}
+
 ITCM_CODE static u32 translateAddress(u32 address)
 {
     switch (address >> 24)

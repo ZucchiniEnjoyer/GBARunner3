@@ -1,4 +1,5 @@
 #include "common.h"
+#include <libtwl/ipc/ipcFifo.h>
 #include <libtwl/ipc/ipcFifoSystem.h>
 #include <libtwl/ipc/ipcSync.h>
 #include <libtwl/sys/sysPower.h>
@@ -13,6 +14,7 @@
 #include <libtwl/gfx/gfxStatus.h>
 #include <libtwl/i2c/i2cMcu.h>
 #include <libtwl/spi/spiPmic.h>
+#include <libtwl/spi/spiCodec.h>
 #include "IpcServices/FsIpcService.h"
 #include "IpcServices/GbaSoundIpcService.h"
 #include "IpcServices/SystemIpcService.h"
@@ -54,6 +56,9 @@ static SleepSource sSleepSource;
 static u32 sLidClosedFrames = 0;
 static u32 sSaveFlushWaitFrames = 0;
 static u32 sRtcUpdateFrameCounter = 0;
+static volatile bool sMenuAudioPaused = false;
+static u32 sMenuSavedSoundCnt = 0;
+static u16 sMenuSavedSndExCnt = 0;
 
 static inline void rtcDelay1us(void)
 {
@@ -159,6 +164,183 @@ static void publishRtcDateTime(system_shared_t* shared)
     shared->arm7ToArm9.rtcSeq = seq + 2; // even = stable snapshot
 }
 
+static void publishBatteryInfo(system_shared_t* shared)
+{
+    if (!shared)
+        return;
+
+    u16 batt = 0;
+    u32 cpsr = rtos_disableIrqs();
+    if (isDSiMode())
+    {
+        u8 info = mcu_readReg(MCU_REG_POWER_INFO);
+        batt = static_cast<u16>(BATTERY_FLAG_DSI_MODE | (info & (BATTERY_FLAG_CHARGING | BATTERY_LEVEL_MASK)));
+    }
+    else
+    {
+        bool low = pmic_isBatteryLow();
+        bool ext = pmic_isExternalPowerConnected();
+        batt = static_cast<u16>((ext ? BATTERY_FLAG_CHARGING : 0u) | (low ? 0x3u : 0xFu));
+    }
+    rtos_restoreIrqs(cpsr);
+    shared->arm7ToArm9.arm7Battery = batt;
+}
+
+static void codecWriteMask(u8 reg, u8 mask, u8 value)
+{
+    u8 cur = codec_readRegister(reg);
+    codec_writeRegister(reg, static_cast<u8>((cur & ~mask) | (value & mask)));
+}
+
+static void dsiTouchInit(void)
+{
+    if (!isDSiMode())
+        return;
+
+    u32 cpsr = rtos_disableIrqs();
+    codec_setPage(CODEC_PAGE_3);
+    codecWriteMask(0x0E, 0x80, 0x00); // disable TWL pen down during config
+    codecWriteMask(0x02, 0x18, 0x18); // SAR ADC clock div 8
+    codec_writeRegister(0x0F, 0xA0);  // scan mode timer
+    codecWriteMask(0x0E, 0x38, 5 << 3);
+    codecWriteMask(0x0E, 0x40, 0x00);
+    codec_writeRegister(0x03, 0x8B);  // self conversion, scan XYZ, IRQ=3
+    codecWriteMask(0x05, 0x07, 0x04); // panel voltage stabilization 30us
+    codecWriteMask(0x04, 0x07, 0x06); // sense time 300us
+    codecWriteMask(0x04, 0x70, 0x40); // precharge time 30us
+    codecWriteMask(0x12, 0x07, 0x00); // debounce penup 0us
+    codecWriteMask(0x0E, 0x80, 0x80); // enable TWL pen down
+    rtos_restoreIrqs(cpsr);
+}
+
+static bool dsiTouchPenDown(void)
+{
+    u32 cpsr = rtos_disableIrqs();
+    codec_setPage(CODEC_PAGE_3);
+    u8 status = codec_readRegister(CODEC_REG_PAGE3_STATUS_1); // 0x09
+    u8 penReg = codec_readRegister(0x0E);                     // TWL_PEN_DOWN
+    rtos_restoreIrqs(cpsr);
+    return ((status & 0xC0u) != 0x40u) && !(penReg & 0x02u);
+}
+
+extern "C" bool arm7_isMenuAudioPaused(void)
+{
+    return sMenuAudioPaused;
+}
+
+extern "C" void arm7_setMenuPaused(bool paused)
+{
+    if (paused)
+    {
+        if (sMenuAudioPaused)
+            return;
+
+        fps_stopFramerateAdjustment();
+        gbas_setPaused(true);
+        sndt_pause();
+        gbs_pause();
+
+        sMenuSavedSoundCnt = REG_SOUNDCNT;
+        REG_SOUNDCNT = 0;
+
+        if (isDSiMode())
+        {
+            sMenuSavedSndExCnt = ARM7_REG_SNDEXCNT;
+            ARM7_REG_SNDEXCNT = sMenuSavedSndExCnt | SNDEXCNT_MUTE_BIT;
+        }
+
+        swi_changeSoundBias(0, 0x80);
+        sMenuAudioPaused = true;
+    }
+    else
+    {
+        if (!sMenuAudioPaused)
+            return;
+
+        swi_changeSoundBias(1, 0x80);
+        if (isDSiMode())
+        {
+            ARM7_REG_SNDEXCNT = sMenuSavedSndExCnt;
+        }
+        REG_SOUNDCNT = sMenuSavedSoundCnt;
+
+        gbs_resume();
+        sndt_resume();
+        gbas_setPaused(false);
+        fps_startFramerateAdjustment();
+        sMenuAudioPaused = false;
+    }
+}
+
+extern "C" u32 arm7_getBacklightLevel(void)
+{
+    u32 result = 0;
+    u32 cpsr = rtos_disableIrqs();
+    if (isDSiMode())
+    {
+        u8 lvl = mcu_readReg(MCU_REG_BACKLIGHT);
+        if (lvl > 4)
+            lvl = 4;
+        result = (1u << 8) | lvl;
+    }
+    else
+    {
+        u8 reg = pmic_readRegister(PMIC_REG_BACKLIGHT);
+        result = reg & PMIC_BACKLIGHT_MASK;
+    }
+    rtos_restoreIrqs(cpsr);
+    return result;
+}
+
+extern "C" u32 arm7_setBacklightLevel(u32 level)
+{
+    u32 result = 0;
+    u32 cpsr = rtos_disableIrqs();
+    if (isDSiMode())
+    {
+        if (level > 4)
+            level = 4;
+        mcu_writeReg(MCU_REG_BACKLIGHT, static_cast<u8>(level));
+        result = (1u << 8) | level;
+    }
+    else
+    {
+        if (level > 3)
+            level = 3;
+        u8 reg = pmic_readRegister(PMIC_REG_BACKLIGHT);
+        reg = static_cast<u8>((reg & ~PMIC_BACKLIGHT_MASK) | level);
+        pmic_writeRegister(PMIC_REG_BACKLIGHT, reg);
+        result = level;
+    }
+    rtos_restoreIrqs(cpsr);
+    return result;
+}
+
+extern "C" void arm7_exitToLauncher(void)
+{
+    while (sFsIpcService.IsBusy())
+    {
+        swi_waitByLoop(1000);
+    }
+
+    snd_setMasterVolume(0);
+    arm7_setMenuPaused(true);
+
+    u32 cpsr = rtos_disableIrqs();
+    if (isDSiMode())
+    {
+        mcu_setWarmBootFlag(true);
+        mcu_hardReset();
+    }
+    else
+    {
+        pmic_shutdown();
+    }
+    rtos_restoreIrqs(cpsr);
+
+    while (true);
+}
+
 static void vblankIrq(u32 irqMask)
 {
     rtos_signalEvent(&sVBlankEvent);
@@ -180,7 +362,9 @@ static void checkMcuIrq(void)
         return;
 
     // check the irq mask
+    u32 cpsr = rtos_disableIrqs();
     u32 irqMask = mcu_getIrqMask();
+    rtos_restoreIrqs(cpsr);
     if (irqMask & MCU_IRQ_RESET)
     {
         // power button was released
@@ -254,6 +438,7 @@ static void initializeArm7()
     if (isDSiMode())
     {
         TMIO_init();
+        dsiTouchInit();
     }
     
     rtos_createEvent(&sVBlankEvent);
@@ -328,23 +513,29 @@ static void checkSleepTriggers(void)
 
 static void performHardwareSleep(system_shared_t* shared)
 {
-    // 1. Pause framerate adjustment and sound playback cleanly (no pops/hiss/desync)
-    fps_stopFramerateAdjustment();
-    gbas_setPaused(true);
-    sndt_pause();
-    gbs_pause();
-
-    u32 savedSoundCnt = REG_SOUNDCNT;
-    REG_SOUNDCNT = 0;
-
+    bool wasMenuPaused = sMenuAudioPaused;
+    u32 savedSoundCnt = 0;
     u16 savedSndExCnt = 0;
-    if (isDSiMode())
-    {
-        savedSndExCnt = ARM7_REG_SNDEXCNT;
-        ARM7_REG_SNDEXCNT = savedSndExCnt | SNDEXCNT_MUTE_BIT;
-    }
 
-    swi_changeSoundBias(0, 0x80);
+    // 1. Pause framerate adjustment and sound playback cleanly (no pops/hiss/desync)
+    if (!wasMenuPaused)
+    {
+        fps_stopFramerateAdjustment();
+        gbas_setPaused(true);
+        sndt_pause();
+        gbs_pause();
+
+        savedSoundCnt = REG_SOUNDCNT;
+        REG_SOUNDCNT = 0;
+
+        if (isDSiMode())
+        {
+            savedSndExCnt = ARM7_REG_SNDEXCNT;
+            ARM7_REG_SNDEXCNT = savedSndExCnt | SNDEXCNT_MUTE_BIT;
+        }
+
+        swi_changeSoundBias(0, 0x80);
+    }
 
     // 2. Enter true DS/DSi hardware sleep (SWI 0x07 -> HALTCNT = 0xC0)
     u32 savedCpsr = rtos_disableIrqs();
@@ -446,12 +637,15 @@ static void performHardwareSleep(system_shared_t* shared)
     rtos_restoreIrqs(savedCpsr);
 
     // 3. Restore sound mixer hardware in reverse order (channels still paused/silent)
-    swi_changeSoundBias(1, 0x80);
-    if (isDSiMode())
+    if (!wasMenuPaused)
     {
-        ARM7_REG_SNDEXCNT = savedSndExCnt;
+        swi_changeSoundBias(1, 0x80);
+        if (isDSiMode())
+        {
+            ARM7_REG_SNDEXCNT = savedSndExCnt;
+        }
+        REG_SOUNDCNT = savedSoundCnt;
     }
-    REG_SOUNDCNT = savedSoundCnt;
 
     // 4. Wake ARM9 (re-enables POWCNT_LCD so VCOUNT resumes) before resuming sound threads and FPS adjustment
     shared->arm7ToArm9.wakeupIrqMask = (sSleepSource == SleepSource::GbaStop) ? (1u << 12) : 0u;
@@ -467,15 +661,20 @@ static void performHardwareSleep(system_shared_t* shared)
     shared->arm7ToArm9.wakeupIrqMask = 0;
     shared->arm7ToArm9.arm7Cmd = SLEEP_CMD_NONE;
 
-    // Refresh RTC immediately after waking from sleep
+    // Refresh touch controller, RTC & battery immediately after waking from sleep
+    dsiTouchInit();
     publishRtcDateTime(shared);
+    publishBatteryInfo(shared);
     sRtcUpdateFrameCounter = 0;
 
     // 5. Resume sound synthesis and framerate adjustment now that ARM9 & LCD are running
-    gbs_resume();
-    sndt_resume();
-    gbas_setPaused(false);
-    fps_startFramerateAdjustment();
+    if (!wasMenuPaused)
+    {
+        gbs_resume();
+        sndt_resume();
+        gbas_setPaused(false);
+        fps_startFramerateAdjustment();
+    }
 
     sLidClosedFrames = 0;
     sState = Arm7State::Idle;
@@ -587,10 +786,19 @@ static void updateArm7()
     system_shared_t* shared = sSystemIpcService.GetSystemShared();
     if (shared)
     {
-        shared->arm7ToArm9.arm7KeyXy = ARM7_REG_KEYXY;
+        u16 keyXy = ARM7_REG_KEYXY;
+        if (isDSiMode())
+        {
+            // On DSi TWL mode, REG_KEYXY bit 6 does not reflect touch state;
+            // read real pen-down status from the AIC3000D Codec instead.
+            bool penDown = dsiTouchPenDown();
+            keyXy = penDown ? static_cast<u16>(keyXy & ~(1u << 6)) : static_cast<u16>(keyXy | (1u << 6));
+        }
+        shared->arm7ToArm9.arm7KeyXy = keyXy;
         if (sRtcUpdateFrameCounter == 0)
         {
             publishRtcDateTime(shared);
+            publishBatteryInfo(shared);
             sRtcUpdateFrameCounter = 60;
         }
         else

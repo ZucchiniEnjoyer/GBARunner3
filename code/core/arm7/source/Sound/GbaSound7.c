@@ -61,6 +61,7 @@ void gbas_init(gbas_shared_t* sharedData)
     gbat_initTimer(&sTimers[0]);
     gbat_initTimer(&sTimers[1]);
     gbs_init();
+    sSoundCntH = 0;
     sPaused = false; //true;
     sDirectChannels[0].curPlaySampleCount = 0;
     sDirectChannels[0].curPlaySamples = 0;

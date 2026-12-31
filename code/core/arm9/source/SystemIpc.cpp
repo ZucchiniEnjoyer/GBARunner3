@@ -19,10 +19,18 @@ system_shared_t gSystemShared;
 
 static void sendSystemIpcMessage(SystemIpcCommand command, u32 data)
 {
+    while (ipc_isSendFifoFull());
     ipc_sendWordDirect(
         (data << (IPC_FIFO_MSG_CHANNEL_BITS + 4)) |
         (command << IPC_FIFO_MSG_CHANNEL_BITS) |
         IPC_CHANNEL_SYSTEM);
+}
+
+static u32 sendSystemIpcAndWait(SystemIpcCommand command, u32 data)
+{
+    sendSystemIpcMessage(command, data);
+    while (ipc_isRecvFifoEmpty());
+    return ipc_recvWordDirect() >> IPC_FIFO_MSG_CHANNEL_BITS;
 }
 
 void sysipc_init(void)
@@ -39,16 +47,41 @@ void sysipc_init(void)
 
 void sysipc_setTopBacklight(bool enabled)
 {
-    sendSystemIpcMessage(SYSTEM_IPC_CMD_SET_TOP_BACKLIGHT, enabled ? 1 : 0);
-    while (ipc_isRecvFifoEmpty());
-    ipc_recvWordDirect();
+    sendSystemIpcAndWait(SYSTEM_IPC_CMD_SET_TOP_BACKLIGHT, enabled ? 1 : 0);
 }
 
 void sysipc_setBottomBacklight(bool enabled)
 {
-    sendSystemIpcMessage(SYSTEM_IPC_CMD_SET_BOTTOM_BACKLIGHT, enabled ? 1 : 0);
-    while (ipc_isRecvFifoEmpty());
-    ipc_recvWordDirect();
+    sendSystemIpcAndWait(SYSTEM_IPC_CMD_SET_BOTTOM_BACKLIGHT, enabled ? 1 : 0);
+}
+
+void sysipc_setMenuPaused(bool paused)
+{
+    sendSystemIpcAndWait(SYSTEM_IPC_CMD_SET_MENU_PAUSED, paused ? 1 : 0);
+}
+
+u32 sysipc_getBacklightLevel(void)
+{
+    return sendSystemIpcAndWait(SYSTEM_IPC_CMD_GET_BACKLIGHT_LEVEL, 0);
+}
+
+u32 sysipc_setBacklightLevel(u32 level)
+{
+    return sendSystemIpcAndWait(SYSTEM_IPC_CMD_SET_BACKLIGHT_LEVEL, level & 0xF);
+}
+
+void sysipc_exitToLauncher(void)
+{
+    sendSystemIpcMessage(SYSTEM_IPC_CMD_EXIT_TO_LAUNCHER, 0);
+
+    REG_IME = 0;
+    REG_IE = 0;
+    REG_IF = ~0u;
+
+    while (true)
+    {
+        arm_waitForInterrupt();
+    }
 }
 
 static u32 enterSleep(u32 arm9SleepState, u16 gbaWakeKeyCnt)

@@ -86,6 +86,9 @@ void jit_ensureBlockJitted(void* ptr);
 /// @brief Initializes the JIT patcher.
 void jit_init(void);
 
+/// @brief Resets dynamic JIT bits for WRAM and VRAM on GBA soft reset (preserves static ROM JIT bits).
+void jit_resetWramAndVram(void);
+
 void jit_disable(void);
 
 #ifdef __cplusplus
