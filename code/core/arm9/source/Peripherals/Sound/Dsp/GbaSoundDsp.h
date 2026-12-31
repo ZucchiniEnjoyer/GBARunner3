@@ -16,9 +16,7 @@ bool gbas_dspIs47kHz(void);
 const char* gbas_dspGetStatusString(void);
 
 void gbas_dspWriteReg(u32 regOffset, u32 value, u32 length, bool syncFifoReset);
-void gbas_dspSetTimerReload(u32 timer, u32 reload);
-void gbas_dspSetTimerControl(u32 timer, u32 control);
-void gbas_dspSetTimer32(u32 timer, u32 reloadAndControl);
+void gbas_dspSetTimer(u32 timerAndOp, u32 value);
 
 void gbas_dspWriteFifo32(u32 channel, u32 value);
 void gbas_dspWriteFifoMasked(u32 channel, u32 byteOffset, u32 value, u32 length);

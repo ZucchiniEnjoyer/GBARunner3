@@ -79,7 +79,8 @@ arm_func emu_timerCntLStore16
     ldr r11,= gGbaSoundUseDsp
     ldr r11, [r11]
     cmp r11, #0
-    bne emu_timerCntLStore16_dsp
+    movne r11, #0 // op 0 = reload
+    bne emu_timer_dsp_common
 #endif
 
     tst r8, #4 // check if timer 1
@@ -89,18 +90,6 @@ arm_func emu_timerCntLStore16
     orrne r10, r10, #(1 << 8) // timer 1
     str r10, [r11, #0x188]
     bx lr
-
-#ifndef GBAR3_TEST
-emu_timerCntLStore16_dsp:
-    push {r0-r3,lr}
-    tst r8, #4
-    moveq r0, #0
-    movne r0, #1
-    mov r1, r9
-    ldr r12,= gbas_dspSetTimerReload
-    blx r12
-    pop {r0-r3,pc}
-#endif
 
 arm_func emu_timer0CntHStore16
     bic r9, r9, #(1 << 2) // timer 0 has no cascade bit
@@ -142,7 +131,8 @@ arm_func emu_timerCntHStore16
     ldr r11,= gGbaSoundUseDsp
     ldr r11, [r11]
     cmp r11, #0
-    bne emu_timerCntHStore16_dsp
+    movne r11, #2 // op 1 = control
+    bne emu_timer_dsp_common
 #endif
 
     tst r10, #0x10 // check if timer 1
@@ -152,18 +142,6 @@ arm_func emu_timerCntHStore16
     orrne r10, r10, #(1 << 8) // timer 1
     str r10, [r11, #0x188]
     bx lr
-
-#ifndef GBAR3_TEST
-emu_timerCntHStore16_dsp:
-    push {r0-r3,lr}
-    tst r10, #0x10
-    moveq r0, #0
-    movne r0, #1
-    mov r1, r9
-    ldr r12,= gbas_dspSetTimerControl
-    blx r12
-    pop {r0-r3,pc}
-#endif
 
 arm_func emu_timer0CntStore32
     bic r9, r9, #(1 << 18) // timer 0 has no cascade bit
@@ -207,7 +185,8 @@ arm_func emu_timerCntStore32
     ldr r11,= gGbaSoundUseDsp
     ldr r11, [r11]
     cmp r11, #0
-    bne emu_timerCntStore32_dsp
+    movne r11, #4 // op 2 = 32-bit reload+control
+    bne emu_timer_dsp_common
 #endif
 
     tst r10, #0x10 // check if timer 1
@@ -225,13 +204,13 @@ arm_func emu_timerCntStore32
     bx lr
 
 #ifndef GBAR3_TEST
-emu_timerCntStore32_dsp:
+emu_timer_dsp_common:
     push {r0-r3,lr}
-    tst r10, #0x10
-    moveq r0, #0
-    movne r0, #1
+    tst r8, #4
+    orrne r11, r11, #1
+    mov r0, r11
     mov r1, r9
-    ldr r12,= gbas_dspSetTimer32
+    ldr r12,= gbas_dspSetTimer
     blx r12
     pop {r0-r3,pc}
 #endif

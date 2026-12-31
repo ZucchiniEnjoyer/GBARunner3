@@ -58,7 +58,8 @@ arm_func emu_dmaCntHStore16
         bicne r9, r9, #(1 << 11) // clear rom dreq bit for channels 0-2
     add r0, r0, r11
     mov r1, r9
-    bl dma_CntHStore16
+    ldr r12,= dma_CntHStore16
+    blx r12
     pop {r0-r3,lr}
     b emu_updateIrqs
 
@@ -102,24 +103,6 @@ arm_func dma_immTransferSafe32
     bl memu_store32
     add r1, r1, r4, lsl #2
     subs r2, r2, #4
-    bne 1b
-    pop {r4,r5,r8-r11,pc}
-
-// called from C code
-// r0 = src
-// r1 = src step (in words)
-// r2 = dstBuf (u32[4])
-arm_func dma_readSafe4Words
-    push {r4,r5,r8-r11,lr}
-    ldr r5,= dma_transferRegister
-    mov r4, #4
-1:
-    bic r8, r0, #3
-    bl memu_load32
-    str r9, [r5]
-    str r9, [r2], #4
-    add r0, r0, r1, lsl #2
-    subs r4, r4, #1
     bne 1b
     pop {r4,r5,r8-r11,pc}
 
@@ -172,3 +155,22 @@ arm_func dma_immTransferSafe32BadSrc
     subs r1, r1, #4
     bne 1b
     pop {r8-r11,pc}
+
+// called from C code
+// r0 = src
+// r1 = src step (in words)
+// r2 = dstBuf (u32[4])
+arm_func dma_readSafe4Words
+    push {r4-r6,r8-r11,lr}
+    ldr r5,= dma_transferRegister
+    ldr r6,= memu_load32
+    mov r4, #4
+1:
+    bic r8, r0, #3
+    blx r6
+    str r9, [r5]
+    str r9, [r2], #4
+    add r0, r0, r1, lsl #2
+    subs r4, r4, #1
+    bne 1b
+    pop {r4-r6,r8-r11,pc}

@@ -247,7 +247,7 @@ ITCM_CODE static u32 translateAddress(u32 address)
     return address;
 }
 
-ITCM_CODE static u32 dmaIoBaseToChannel(const GbaDmaChannel* dmaIoBase)
+static u32 dmaIoBaseToChannel(const GbaDmaChannel* dmaIoBase)
 {
     u32 regOffset = (u32)dmaIoBase - (u32)emu_ioRegisters;
     return (regOffset - GBA_REG_OFFS_DMA0SAD) / (GBA_REG_OFFS_DMA1SAD - GBA_REG_OFFS_DMA0SAD);
@@ -364,7 +364,7 @@ ITCM_CODE void dma_immTransfer32(u32 src, u32 dst, u32 byteCount, int srcStep, i
     dma_transferRegister = ((u32*)dsDst)[(byteCount >> 2) - 1];
 }
 
-ITCM_CODE static void dmaStop(int channel, GbaDmaChannel* dmaIoBase)
+static void dmaStop(int channel, GbaDmaChannel* dmaIoBase)
 {
     dma_state.dmaFlags &= ~DMA_FLAG_HBLANK(channel);
     dma_state.dmaFlags &= ~DMA_FLAG_VBLANK(channel);
@@ -384,7 +384,7 @@ ITCM_CODE static void dmaStop(int channel, GbaDmaChannel* dmaIoBase)
     }
 }
 
-ITCM_CODE static void dmaStartHBlank(int channel, GbaDmaChannel* dmaIoBase, u32 value)
+static void dmaStartHBlank(int channel, GbaDmaChannel* dmaIoBase, u32 value)
 {
     u32 src = dmaIoBase->src;
     if ((src >= ROM_LINEAR_DS_ADDRESS && src < ROM_LINEAR_END_DS_ADDRESS))
@@ -399,7 +399,7 @@ ITCM_CODE static void dmaStartHBlank(int channel, GbaDmaChannel* dmaIoBase, u32 
     emu_hblankDmaJumpInstructions[channel] = hblankDmaJumpInstructions[channel];
 }
 
-ITCM_CODE static void dmaStartVBlank(int channel, GbaDmaChannel* dmaIoBase, u32 value)
+static void dmaStartVBlank(int channel, GbaDmaChannel* dmaIoBase, u32 value)
 {
     u32 src = dmaIoBase->src;
     if ((src >= ROM_LINEAR_DS_ADDRESS && src < ROM_LINEAR_END_DS_ADDRESS))
@@ -511,7 +511,7 @@ void dma_dmaSoundDsp(u32 channel)
 }
 #endif
 
-ITCM_CODE static void dmaStartSound(int channel, GbaDmaChannel* dmaIoBase, u32 value)
+static void dmaStartSound(int channel, GbaDmaChannel* dmaIoBase, u32 value)
 {
     dmaIoBase->control = value;
     dma_state.dmaFlags |= DMA_FLAG_SOUND(channel);
@@ -540,7 +540,7 @@ ITCM_CODE static void dmaStartSound(int channel, GbaDmaChannel* dmaIoBase, u32 v
     dc_drainWriteBuffer();
 }
 
-ITCM_CODE static void dmaStartSpecial(int channel, GbaDmaChannel* dmaIoBase, u32 value)
+static void dmaStartSpecial(int channel, GbaDmaChannel* dmaIoBase, u32 value)
 {
     u32 src = dmaIoBase->src;
     if ((src >= ROM_LINEAR_DS_ADDRESS && src < ROM_LINEAR_END_DS_ADDRESS))
@@ -558,7 +558,7 @@ ITCM_CODE static void dmaStartSpecial(int channel, GbaDmaChannel* dmaIoBase, u32
     }
 }
 
-ITCM_CODE static void dmaStartImmediate(int channel, GbaDmaChannel* dmaIoBase, u32 control)
+static void dmaStartImmediate(int channel, GbaDmaChannel* dmaIoBase, u32 control)
 {
     u32 count = dmaIoBase->count;
     if (count == 0)
@@ -601,7 +601,7 @@ ITCM_CODE static void dmaStartImmediate(int channel, GbaDmaChannel* dmaIoBase, u
     vm_restoreIrqYielding(irqYieldingState);
 }
 
-ITCM_CODE static void dmaStart(int channel, GbaDmaChannel* dmaIoBase, u32 control)
+static void dmaStart(int channel, GbaDmaChannel* dmaIoBase, u32 control)
 {
     dmaIoBase->control = control & ~GBA_DMA_CONTROL_ENABLED;
     if (control & GBA_DMA_CONTROL_ROM_DREQ)
@@ -631,7 +631,7 @@ ITCM_CODE static void dmaStart(int channel, GbaDmaChannel* dmaIoBase, u32 contro
     }
 }
 
-ITCM_CODE void dma_CntHStore16(GbaDmaChannel* dmaIoBase, u32 value)
+void dma_CntHStore16(GbaDmaChannel* dmaIoBase, u32 value)
 {
 #ifdef GBAR3_HICODE_CACHE_MAPPING
     hic_unmapRomBlock();

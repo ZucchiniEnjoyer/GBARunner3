@@ -1,8 +1,10 @@
 #include "common.h"
+#include <stdint.h>
 #include <libtwl/ipc/ipcFifo.h>
 #include <libtwl/ipc/ipcFifoSystem.h>
 #include "Core/Environment.h"
 #include "IpcChannels.h"
+#include "GbaIoRegOffsets.h"
 #include "GbaSoundIpcCommand.h"
 #include "GbaSoundDspProtocol.h"
 #include "Peripherals/Sound/GbaSound9.h"
@@ -17,7 +19,36 @@ extern "C"
 }
 #endif
 
-extern "C" void dma_dmaSoundDsp(u32 channel);
+extern "C"
+{
+    void dma_dmaSoundDsp(u32 channel);
+
+    extern u16 memu_load16IoTable[];
+    extern u16 memu_load32IoTable[];
+    extern u16 memu_store32IoTable[];
+
+    void emu_gbaSoundLoadSoundCntX(void);
+    void emu_gbaSoundLoadSoundCntX_dsp(void);
+    void gbas_writeFifoA32(void);
+    void gbas_writeFifoA32_dsp(void);
+    void gbas_writeFifoB32(void);
+    void gbas_writeFifoB32_dsp(void);
+}
+
+static void updateSoundIoTablePointers(bool useDsp)
+{
+    u16 soundCntXHandler = static_cast<u16>(reinterpret_cast<uintptr_t>(
+        useDsp ? &emu_gbaSoundLoadSoundCntX_dsp : &emu_gbaSoundLoadSoundCntX));
+    u16 fifoAHandler = static_cast<u16>(reinterpret_cast<uintptr_t>(
+        useDsp ? &gbas_writeFifoA32_dsp : &gbas_writeFifoA32));
+    u16 fifoBHandler = static_cast<u16>(reinterpret_cast<uintptr_t>(
+        useDsp ? &gbas_writeFifoB32_dsp : &gbas_writeFifoB32));
+
+    memu_load16IoTable[GBA_REG_OFFS_SOUNDCNT_X >> 1] = soundCntXHandler;
+    memu_load32IoTable[GBA_REG_OFFS_SOUNDCNT_X >> 2] = soundCntXHandler;
+    memu_store32IoTable[GBA_REG_OFFS_FIFO_A >> 2] = fifoAHandler;
+    memu_store32IoTable[GBA_REG_OFFS_FIFO_B >> 2] = fifoBHandler;
+}
 
 volatile u32 gGbaSoundUseDsp = 0;
 
@@ -157,6 +188,7 @@ bool gbas_dspInit(bool enableDsp)
         DSP_REG_PMASK = static_cast<u16>(~DSP_SEM_DMA_MASK);
         dspUnlockIrqs(cpsr);
         gGbaSoundUseDsp = 1;
+        updateSoundIoTablePointers(true);
         sLastLoadError = DspLoadError::Ok;
         return true;
     }
@@ -217,6 +249,7 @@ bool gbas_dspInit(bool enableDsp)
     dspUnlockIrqs(cpsr);
 
     gGbaSoundUseDsp = 1;
+    updateSoundIoTablePointers(true);
     sLastLoadError = DspLoadError::Ok;
     return true;
 #endif
@@ -227,6 +260,7 @@ void gbas_dspShutdown(void)
     u32 cpsr = dspLockIrqs();
     bool wasBooted = sDspBooted;
     gGbaSoundUseDsp = 0;
+    updateSoundIoTablePointers(false);
     if (wasBooted)
     {
         sendCommandLocked(0, static_cast<u16>(DSP_CMD_SET_PAUSE << 8), 1u, 0, true);
@@ -317,31 +351,18 @@ void gbas_dspWriteReg(u32 regOffset, u32 value, u32 length, bool syncFifoReset)
     dspUnlockIrqs(cpsr);
 }
 
-void gbas_dspSetTimerReload(u32 timer, u32 reload)
+void gbas_dspSetTimer(u32 timerAndOp, u32 value)
 {
-    u32 cpsr = dspLockIrqs();
-    sendCommandLocked(static_cast<u16>(timer & 1u),
-        static_cast<u16>(DSP_CMD_SET_TIMER_RELOAD << 8),
-        static_cast<u16>(reload & 0xFFFFu), 0, false);
-    dspUnlockIrqs(cpsr);
-}
+    u16 timer = static_cast<u16>(timerAndOp & 1u);
+    u32 op = timerAndOp >> 1;
+    u16 opcode = (op == 0u) ? DSP_CMD_SET_TIMER_RELOAD
+               : (op == 1u) ? DSP_CMD_SET_TIMER_CONTROL
+                            : DSP_CMD_SET_TIMER_32;
+    u16 argLo = static_cast<u16>(value & 0xFFFFu);
+    u16 argHi = (op == 2u) ? static_cast<u16>(value >> 16) : 0u;
 
-void gbas_dspSetTimerControl(u32 timer, u32 control)
-{
     u32 cpsr = dspLockIrqs();
-    sendCommandLocked(static_cast<u16>(timer & 1u),
-        static_cast<u16>(DSP_CMD_SET_TIMER_CONTROL << 8),
-        static_cast<u16>(control & 0xFFFFu), 0, false);
-    dspUnlockIrqs(cpsr);
-}
-
-void gbas_dspSetTimer32(u32 timer, u32 reloadAndControl)
-{
-    u32 cpsr = dspLockIrqs();
-    sendCommandLocked(static_cast<u16>(timer & 1u),
-        static_cast<u16>(DSP_CMD_SET_TIMER_32 << 8),
-        static_cast<u16>(reloadAndControl & 0xFFFFu),
-        static_cast<u16>(reloadAndControl >> 16), false);
+    sendCommandLocked(timer, static_cast<u16>(opcode << 8), argLo, argHi, false);
     dspUnlockIrqs(cpsr);
 }
 
