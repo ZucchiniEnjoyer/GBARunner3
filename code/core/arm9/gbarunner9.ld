@@ -232,12 +232,12 @@ SECTIONS
 		KEEP (ThumbGetRnRm.o(.itcm))
 		KEEP (ArmLoadStoreShortRd.o(.itcm))
 		KEEP (ArmSwpRd.o(.itcm))
-		KEEP (GbaSoundAsm.o(.itcm))
 		KEEP (VMUndefinedMsr.o(.itcm))
 		KEEP (JitArmUndefinedBx.o(.itcm))
 		KEEP (JitArmUndefinedLdrPcImm.o(.itcm))
 		. = 0x3000;
 		KEEP (ThumbGetRn.o(.itcm))
+		KEEP (GbaSoundAsm.o(.itcm))
 		*(.itcm)
 		*.itcm*(.text .stub .text.*)
 		. = ALIGN(4);
