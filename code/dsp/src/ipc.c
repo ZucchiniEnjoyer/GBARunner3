@@ -36,6 +36,9 @@ void ipc_init(void)
     REG_ICU_IRQ_INT0 = ICU_IRQ_MASK_APBP;
     cpu_enableInt0();
 
+    // Enable IRQs BEFORE sending boot handshake so INT0 is immediately armed when ARM9 proceeds
+    cpu_enableIrqs();
+
     // Boot handshake: send gDspIpc DSP word address, magic, and protocol version
     apbp_sendData(0, (u16)(uintptr_t)&gDspIpc);
     apbp_sendData(1, DSP_IPC_MAGIC);
@@ -44,14 +47,19 @@ void ipc_init(void)
 
 void onIpcCommandReceived(void)
 {
-    // Read CMD1 first so ARM9 sees CMD1_UNREAD clear before our drain loop checks writePtr
-    if (REG_APBP_STAT & APBP_STAT_CMD1_NEW)
-    {
-        (void)REG_APBP_CMD1;
-    }
+    u16 processed = 0;
 
-    while (gDspIpc.readPtr != gDspIpc.writePtr)
+    while (processed < DSP_IPC_CMD_QUEUE_LEN)
     {
+        // Read CMD1 so ARM9 sees CMD1_UNREAD clear before checking writePtr
+        if (REG_APBP_STAT & APBP_STAT_CMD1_NEW)
+        {
+            (void)REG_APBP_CMD1;
+        }
+
+        if (gDspIpc.readPtr == gDspIpc.writePtr)
+            break;
+
         u16 rIdx = gDspIpc.readPtr & DSP_IPC_CMD_QUEUE_MASK;
         u16 cmdLo = gDspIpc.cmds[rIdx].cmdLo;
         u16 cmdHi = gDspIpc.cmds[rIdx].cmdHi;
@@ -66,5 +74,7 @@ void onIpcCommandReceived(void)
         {
             apbp_sendData(0, 1);
         }
+
+        processed++;
     }
 }

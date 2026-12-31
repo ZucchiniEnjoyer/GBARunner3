@@ -31,6 +31,15 @@
 
 #define ARM7_REG_KEYCNT                 (*(vu16*)0x04000132)
 #define ARM7_REG_KEYXY                  (*(vu16*)0x04000136)
+#define ARM7_REG_SCFG_CLK               (*(vu16*)0x04004004)
+#define ARM7_REG_SCFG_EXT               (*(vu32*)0x04004008)
+#define ARM7_REG_MBK6                   (*(vu32*)0x04004054)
+#define ARM7_REG_MBK7                   (*(vu32*)0x04004058)
+#define ARM7_REG_MBK8                   (*(vu32*)0x0400405C)
+#define ARM7_REG_MBK9                   (*(vu32*)0x04004060)
+#define ARM7_SCFG_CLK_NWRAM             (1u << 7)
+#define ARM7_SCFG_EXT_SNDEXCNT          (1u << 21)
+#define ARM7_SCFG_EXT_MBK_RAM           (1u << 25)
 #define ARM7_REG_SNDEXCNT               (*(vu16*)0x04004700)
 #define SNDEXCNT_ENABLE_BIT             (1u << 15)
 #define SNDEXCNT_MUTE_BIT               (1u << 14)
@@ -486,6 +495,14 @@ static void initializeArm7()
 
     if (isDSiMode())
     {
+        // Enable NWRAM clock, unmap ARM7 NWRAM windows, unlock MBK1-5, and enable NWRAM + SNDEXCNT
+        ARM7_REG_SCFG_CLK |= ARM7_SCFG_CLK_NWRAM;
+        ARM7_REG_MBK6 = 0;
+        ARM7_REG_MBK7 = 0;
+        ARM7_REG_MBK8 = 0;
+        ARM7_REG_MBK9 = 0;
+        ARM7_REG_SCFG_EXT |= ARM7_SCFG_EXT_MBK_RAM | ARM7_SCFG_EXT_SNDEXCNT;
+
         TMIO_init();
         dsiTouchInit();
     }

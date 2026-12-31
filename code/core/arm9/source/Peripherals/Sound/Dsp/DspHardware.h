@@ -19,6 +19,7 @@
 // DSi NWRAM MBK registers on ARM9
 #define DSP_REG_MBK2                ((vu8*)0x04004044)  // WRAM_B slots 0..7 (MBK2 + MBK3)
 #define DSP_REG_MBK4                ((vu8*)0x0400404C)  // WRAM_C slots 0..7 (MBK4 + MBK5)
+#define DSP_REG_MBK6                (*(vu32*)0x04004054)
 #define DSP_REG_MBK7                (*(vu32*)0x04004058)
 #define DSP_REG_MBK8                (*(vu32*)0x0400405C)
 #define DSP_REG_MBK9                (*(vu32*)0x04004060)
@@ -102,9 +103,11 @@ enum class DspLoadError : u8
     DisabledBySettings,
     NoFirmware,
     NwramUnavailable,
+    NwramVerifyFailed,
     BadTlfHeader,
     HandshakeTimeout,
-    HandshakeBadMagic
+    HandshakeBadMagic,
+    SyncCmdTimeout
 };
 
 extern "C" void dsp_spinWait(void);

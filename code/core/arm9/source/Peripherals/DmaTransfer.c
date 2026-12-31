@@ -464,6 +464,8 @@ ITCM_CODE void dma_dmaSound(u32 channel)
 }
 
 #ifndef GBAR3_TEST
+static u32 sDmaSoundWords[4];
+
 void dma_dmaSoundDsp(u32 channel)
 {
     if (!(dma_state.dmaFlags & DMA_FLAG_SOUND(channel)))
@@ -486,10 +488,9 @@ void dma_dmaSoundDsp(u32 channel)
         u32 dst = dma_state.channels[channel].curDst & ~3u;
         if (dst == (0x04000000u + GBA_REG_OFFS_FIFO_A) || dst == (0x04000000u + GBA_REG_OFFS_FIFO_B))
         {
-            u32 words[4];
-            dma_readSafe4Words(src, srcStep, words);
+            dma_readSafe4Words(src, srcStep, sDmaSoundWords);
             u32 fifoCh = (dst == (0x04000000u + GBA_REG_OFFS_FIFO_B)) ? 1u : 0u;
-            gbas_dspWriteFifoDmaBurst(fifoCh, chIdx, words);
+            gbas_dspWriteFifoDmaBurst(fifoCh, chIdx, sDmaSoundWords);
         }
         else
         {

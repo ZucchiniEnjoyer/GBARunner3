@@ -9,8 +9,6 @@ int main(void)
     gbaa_setupBtdmp();
     ipc_init();
 
-    cpu_enableIrqs();
-
     while (1)
     {
         // All work is interrupt-driven:

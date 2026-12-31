@@ -9,7 +9,7 @@ extern volatile u32 gGbaSoundUseDsp;
 
 bool gbas_dspInit(bool enableDsp);
 void gbas_dspShutdown(void);
-void gbas_dspReset(bool keepPaused);
+bool gbas_dspReset(bool keepPaused);
 void gbas_dspSetPaused(bool paused);
 bool gbas_dspIsPaused(void);
 bool gbas_dspIs47kHz(void);

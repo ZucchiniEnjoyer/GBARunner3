@@ -4,7 +4,7 @@
 #include "DspTlf.h"
 #include "DspHardware.h"
 
-static constexpr u32 kFifoTimeoutSpins = 100000u;
+static constexpr u32 kFifoTimeoutSpins = 8192u;
 
 static inline void compilerBarrier()
 {
@@ -46,6 +46,9 @@ static void setNwramCMapping(u32 start, u32 length, u32 imageSize)
 static bool isNwramAvailableForDsp()
 {
     if ((DSP_REG_SCFG_EXT & DSP_SCFG_EXT_MBK_RAM) == 0)
+        return false;
+
+    if ((DSP_REG_SCFG_CLK & DSP_SCFG_CLK_NWRAM) == 0)
         return false;
 
     // Bits [15:8] = WRAM_B write lock, bits [23:16] = WRAM_C write lock; must be 0 (unlocked)
@@ -140,20 +143,58 @@ DspLoadError dsp_loadAndBootTlf(const void* tlfData, u32 tlfSize)
     if (!isNwramAvailableForDsp())
         return DspLoadError::NwramUnavailable;
 
+    // Enable DSP peripheral & extended interrupt routing before resetting DSP / mapping NWRAM
+    DSP_REG_SCFG_EXT |= DSP_SCFG_EXT_DSP | DSP_SCFG_EXT_INTERRUPT;
+
     // Power off DSP before remapping WRAM B & C
     dsp_powerOff();
 
-    // Map NWRAM B (256 KB) -> 0x03100000, NWRAM C (256 KB) -> 0x03140000 (imageSize 3 = 256 KB)
+    // Unmap WRAM A so it cannot shadow our staging window, then map WRAM B & C (256 KB each)
+    DSP_REG_MBK6 = 0;
     setNwramBMapping(DSP_NWRAM_B_STAGE_ADDR, DSP_NWRAM_BC_BANK_SIZE, 3u);
     setNwramCMapping(DSP_NWRAM_C_STAGE_ADDR, DSP_NWRAM_BC_BANK_SIZE, 3u);
 
-    // Assign all 8 slots of WRAM B & C to ARM9 and zero both banks completely
+    // Assign all 8 slots of WRAM B & C to ARM9
     for (u32 i = 0; i < DSP_NWRAM_BC_SLOT_COUNT; ++i)
     {
         DSP_REG_MBK2[i] = DSP_NWRAM_BC_SLOT_ENABLE | DSP_NWRAM_B_MASTER_ARM9 | DSP_NWRAM_BC_SLOT_OFFSET(i);
         DSP_REG_MBK4[i] = DSP_NWRAM_BC_SLOT_ENABLE | DSP_NWRAM_C_MASTER_ARM9 | DSP_NWRAM_BC_SLOT_OFFSET(i);
     }
     compilerBarrier();
+
+    // Non-destructive canary verify: confirm WRAM B & C are backed by physical NWRAM
+    // and do not alias GBA IWRAM at 0x03000000 (handles IWRAM D-cache enabled on Soft Reset)
+    auto* iwramCanary = reinterpret_cast<vu32*>(DSP_NWRAM_BASE);
+    auto* wramBCanary = reinterpret_cast<vu32*>(DSP_NWRAM_B_STAGE_ADDR);
+    auto* wramCCanary = reinterpret_cast<vu32*>(DSP_NWRAM_C_STAGE_ADDR);
+    dc_flushRange(reinterpret_cast<const void*>(DSP_NWRAM_BASE), 32u);
+    dc_flushRange(reinterpret_cast<const void*>(DSP_NWRAM_B_STAGE_ADDR), 32u);
+    dc_flushRange(reinterpret_cast<const void*>(DSP_NWRAM_C_STAGE_ADDR), 32u);
+    dc_drainWriteBuffer();
+
+    u32 savedIwram0 = *iwramCanary;
+    *wramBCanary = 0x5A3C96E1u;
+    *wramCCanary = 0xA5C3691Eu;
+    dc_flushRange(reinterpret_cast<const void*>(DSP_NWRAM_B_STAGE_ADDR), 32u);
+    dc_flushRange(reinterpret_cast<const void*>(DSP_NWRAM_C_STAGE_ADDR), 32u);
+    dc_invalidateRange(reinterpret_cast<void*>(DSP_NWRAM_BASE), 32u);
+    dc_drainWriteBuffer();
+
+    u32 readB = *wramBCanary;
+    u32 readC = *wramCCanary;
+    u32 readIwram0 = *iwramCanary;
+    if (readB != 0x5A3C96E1u || readC != 0xA5C3691Eu || readIwram0 != savedIwram0)
+    {
+        if (readIwram0 != savedIwram0)
+        {
+            *iwramCanary = savedIwram0;
+            dc_flushRange(reinterpret_cast<const void*>(DSP_NWRAM_BASE), 32u);
+            dc_drainWriteBuffer();
+        }
+        setNwramBMapping(DSP_NWRAM_BASE, 0, 0);
+        setNwramCMapping(DSP_NWRAM_BASE, 0, 0);
+        return DspLoadError::NwramVerifyFailed;
+    }
 
     memset(reinterpret_cast<void*>(DSP_NWRAM_B_STAGE_ADDR), 0, DSP_NWRAM_BC_BANK_SIZE);
     memset(reinterpret_cast<void*>(DSP_NWRAM_C_STAGE_ADDR), 0, DSP_NWRAM_BC_BANK_SIZE);
@@ -184,9 +225,6 @@ DspLoadError dsp_loadAndBootTlf(const void* tlfData, u32 tlfSize)
     setNwramBMapping(DSP_NWRAM_BASE, 0, 0);
     setNwramCMapping(DSP_NWRAM_BASE, 0, 0);
 
-    // Enable DSP peripheral & extended interrupt routing on ARM9
-    DSP_REG_SCFG_EXT |= DSP_SCFG_EXT_DSP | DSP_SCFG_EXT_INTERRUPT;
-
     // Power-on & release reset sequence (matching BlocksDS libnds & GBARunner2)
     DSP_REG_SCFG_RST = DSP_SCFG_RST_APPLY;
     DSP_REG_SCFG_CLK |= DSP_SCFG_CLK_DSP;
@@ -216,7 +254,10 @@ bool dsp_waitWriteFifoDrained(u32 maxSpins)
 
 bool dsp_fifoWriteData(const u16* src, u16 dstWordAddr, u32 wordCount)
 {
-    dsp_spinWait();
+    // Drain any in-flight write FIFO words BEFORE touching DSP_REG_PADR (critical at 134 MHz)
+    if (!dsp_waitWriteFifoDrained(kFifoTimeoutSpins))
+        return false;
+
     DSP_REG_PCFG = static_cast<u16>((DSP_REG_PCFG & ~(DSP_PCFG_MEMSEL_MASK | DSP_PCFG_AUTOINC)) |
                                     DSP_PCFG_MEMSEL_DATA | DSP_PCFG_AUTOINC);
     DSP_REG_PADR = dstWordAddr;
@@ -234,13 +275,21 @@ bool dsp_fifoWriteData(const u16* src, u16 dstWordAddr, u32 wordCount)
         DSP_REG_PDATA = *src++;
     }
 
-    dsp_spinWait();
+    // Drain write FIFO so all words commit to DSP WRAM C before the next PADR write or CMD1 poke
+    bool drained = dsp_waitWriteFifoDrained(kFifoTimeoutSpins);
     DSP_REG_PCFG &= ~(DSP_PCFG_RLEN_MASK | DSP_PCFG_AUTOINC);
-    return true;
+    return drained;
 }
 
 bool dsp_fifoReadData(u16 srcWordAddr, u16* dst, u32 wordCount)
 {
+    if (!dsp_waitWriteFifoDrained(kFifoTimeoutSpins))
+        return false;
+
+    // Ensure any previous read transfer is stopped cleanly before setting PADR
+    DSP_REG_PCFG &= ~(DSP_PCFG_RSTART | DSP_PCFG_RLEN_MASK | DSP_PCFG_AUTOINC);
+    dsp_spinWait();
+
     DSP_REG_PADR = srcWordAddr;
     dsp_spinWait();
     u16 rlen = (wordCount == 1u) ? DSP_PCFG_RLEN_1 : DSP_PCFG_RLEN_FREE;

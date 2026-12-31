@@ -8,10 +8,12 @@ gbat_updateTimerAsm:
     push    r0
 
     mov     a0l, r0             // r0 = pCounterHi
-    mov     a1l, a1l            // reload &= 0xFFFF
-    shfi    a1, a1, +16         // a1 = reload << 16
+    set     0x80, mod0          // logical shift mode BEFORE shifting a1/a0/b0 (avoids saturation & sign-ext)
+    shfi    a1, a1, +24         // isolate low 16 bits of reload into bits [39:24]
+    shfi    a1, a1, -8          // a1 = (u40)reload << 16 with a1e = 0
+    shfi    b0, b0, +8          // clear guard bits of b0 (gbaTicks)
+    shfi    b0, b0, -8
     mov     [arrn0+ars0], a0    // a0 = *pCounter (big-endian word pair: counterHi, counterLo)
-    set     0x80, mod0          // logical shift mode
     shfi    a0, a0, +8          // clear guard bits of a0
     shfi    a0, a0, -8
     add     b0, a0              // count = counter + gbaTicks
