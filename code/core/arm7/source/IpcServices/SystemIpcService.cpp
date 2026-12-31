@@ -7,7 +7,7 @@ extern "C" {
 void arm7_setMenuPaused(bool paused);
 u32 arm7_getBacklightLevel(void);
 u32 arm7_setBacklightLevel(u32 level);
-void arm7_exitToLauncher(bool tryBootstub);
+void arm7_exitToLauncher(void);
 }
 
 void SystemIpcService::OnMessageReceived(u32 data)
@@ -69,7 +69,7 @@ void SystemIpcService::HandleMessage(u32 data)
         }
         case SYSTEM_IPC_CMD_EXIT_TO_LAUNCHER:
         {
-            arm7_exitToLauncher(((data >> 4) & 1) != 0);
+            arm7_exitToLauncher();
             break;
         }
     }

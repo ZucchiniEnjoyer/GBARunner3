@@ -60,17 +60,6 @@ static volatile bool sMenuAudioPaused = false;
 static u32 sMenuSavedSoundCnt = 0;
 static u16 sMenuSavedSndExCnt = 0;
 
-struct BootStub
-{
-    u64 bootsig;
-    void (*arm9reboot)(void);
-    void (*arm7reboot)(void);
-    u32 bootaddr;
-    u32 bootsize;
-};
-
-static constexpr u64 kBootStubMagic = 0x62757473746F6F62ULL;
-
 static inline void rtcDelay1us(void)
 {
     swi_waitByLoop(8);
@@ -327,110 +316,27 @@ extern "C" u32 arm7_setBacklightLevel(u32 level)
     return result;
 }
 
-extern "C" void arm7_exitToLauncher(bool tryBootstub)
+extern "C" void arm7_exitToLauncher(void)
 {
     while (sFsIpcService.IsBusy())
     {
         swi_waitByLoop(1000);
     }
 
+    snd_setMasterVolume(0);
     arm7_setMenuPaused(true);
 
-    // Unmute DSi SNDEXCNT & restore sound bias while REG_SOUNDCNT=0 so launcher has audio
-    swi_changeSoundBias(1, 0x80);
-    if (isDSiMode())
-    {
-        ARM7_REG_SNDEXCNT = sMenuSavedSndExCnt & ~SNDEXCNT_MUTE_BIT;
-    }
-
     u32 cpsr = rtos_disableIrqs();
-    pmic_setTopBacklightEnable(true);
-    pmic_setBottomBacklightEnable(true);
-    pmic_setPowerLedBlink(PMIC_CONTROL_POWER_LED_BLINK_NONE);
-    rtos_restoreIrqs(cpsr);
-
-    const volatile BootStub* bs = reinterpret_cast<const volatile BootStub*>(0x02FF4000);
-    u32 arm9RebootAddr = reinterpret_cast<u32>(bs->arm9reboot);
-    bool useBootstub = tryBootstub &&
-                       bs->bootsig == kBootStubMagic &&
-                       arm9RebootAddr >= 0x02000000u &&
-                       arm9RebootAddr < 0x03000000u;
-
-    // Disable ARM7 IRQs BEFORE replying to ARM9 so libtwl's FIFO IRQ handler
-    // cannot steal bootstub's 0x0C04000C message from REG_IPC_FIFO_RX!
-    rtos_disableIrqs();
-    REG_IME = 0;
-
     if (isDSiMode())
     {
-        TMIO_deinit();
-        REG_IE2 = 0;
-    }
-    REG_IE = 0;
-
-    // Stop all ARM7 DMAs, NDMAs (DSi), and timers
-    for (u32 i = 0; i < 4; ++i)
-    {
-        *(vu32*)(0x040000B8u + i * 12u) = 0;
-        *(vu16*)(0x04000102u + i * 4u) = 0;
-        if (isDSiMode())
-        {
-            *(vu32*)(0x0400411Cu + i * 0x1Cu) = 0; // NDMAxCNT
-        }
-    }
-
-    REG_IF = ~0u;
-    if (isDSiMode())
-    {
-        REG_IF2 = ~0u;
-    }
-
-    // Clear ARM7 outgoing IPC_SYNC bits before replying so bootstub handshake starts at 0
-    *(vu16*)0x04000180 = 0;
-
-    // Send ACK directly to ARM9 via IPC FIFO
-    while (ipc_isSendFifoFull());
-    ipc_sendWordDirect(((useBootstub ? 1u : 0u) << IPC_FIFO_MSG_CHANNEL_BITS) | IPC_CHANNEL_SYSTEM);
-
-    if (useBootstub)
-    {
-        // Partner handshake for devkitPro / TWiLightMenu++ bootstub hook7from9 (arm9reboot):
-        // 1. Wait for hook7from9 to copy loader to VRAM, set 0x02FFFE34, and send 0x0C04000C via FIFO.
-        *(vu16*)0x04000184 = (1u << 15) | (1u << 14); // enable FIFO, clear error
-        while (true)
-        {
-            while (*(vu16*)0x04000184 & (1u << 8)); // wait while recv FIFO empty
-            u32 msg = *(vu32*)0x04100000;           // REG_IPC_FIFO_RX
-            if (msg == 0x0C04000Cu)
-                break;
-        }
-
-        // 2. Sync with hook7from9 via REG_IPC_SYNC: ARM7 sends 1 -> waits 1 -> sends 0 -> waits 0.
-        *(vu16*)0x04000180 = 0x0100u;
-        while ((*(vu16*)0x04000180 & 0x000Fu) != 1u);
-        *(vu16*)0x04000180 = 0x0000u;
-        while ((*(vu16*)0x04000180 & 0x000Fu) != 0u);
-
-        // 3. Jump directly to *(u32*)0x02FFFE34 (TWiLightMenu++ / nds-hb-menu loader in VRAM).
-        // Do NOT use BIOS `swi 0x00`: on DSi (16 MB RAM), ARM7 BIOS SWI 0x00 reads the reset
-        // vector from 0x027FFE34 (inside our 10 MB SD Cache!) instead of 0x02FFFE34.
-        // Matches libnds swiSoftReset.s (`ldr r0, =0x02FFFE34; ldr r0, [r0]; bx r0`).
-        u32 entryAddr = *reinterpret_cast<const volatile u32*>(0x02FFFE34);
-        reinterpret_cast<void (*)(void)>(entryAddr)();
+        mcu_setWarmBootFlag(true);
+        mcu_hardReset();
     }
     else
     {
-        swi_waitByLoop(4000);
-        if (isDSiMode())
-        {
-            mcu_setWarmBootFlag(true);
-            mcu_hardReset();
-        }
-        else
-        {
-            pmic_shutdown();
-        }
+        pmic_shutdown();
     }
+    rtos_restoreIrqs(cpsr);
 
     while (true);
 }

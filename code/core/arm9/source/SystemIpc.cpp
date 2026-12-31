@@ -14,22 +14,6 @@
 #include "IpcChannels.h"
 #include "SystemIpc.h"
 
-extern "C"
-{
-    [[noreturn]] void qm_jumpToArm9Bootstub(void (*arm9Reboot)(void));
-}
-
-struct Arm9BootStub
-{
-    u64 bootsig;
-    void (*arm9reboot)(void);
-    void (*arm7reboot)(void);
-    u32 bootaddr;
-    u32 bootsize;
-};
-
-static constexpr u64 kArm9BootStubMagic = 0x62757473746F6F62ULL;
-
 [[gnu::section(".ewram.bss"), gnu::aligned(32)]]
 system_shared_t gSystemShared;
 
@@ -86,27 +70,13 @@ u32 sysipc_setBacklightLevel(u32 level)
     return sendSystemIpcAndWait(SYSTEM_IPC_CMD_SET_BACKLIGHT_LEVEL, level & 0xF);
 }
 
-void sysipc_exitToLauncher(bool allowBootstub)
+void sysipc_exitToLauncher(void)
 {
-    dc_invalidateRange((void*)0x02FF4000, 32);
-    const volatile Arm9BootStub* bs = reinterpret_cast<const volatile Arm9BootStub*>(0x02FF4000);
-    u32 arm9RebootAddr = reinterpret_cast<u32>(bs->arm9reboot);
-    bool hasArm9Bootstub = allowBootstub &&
-                           (bs->bootsig == kArm9BootStubMagic &&
-                            arm9RebootAddr >= 0x02000000u &&
-                            arm9RebootAddr < 0x03000000u);
-    void (*arm9Reboot)(void) = hasArm9Bootstub ? bs->arm9reboot : nullptr;
-
-    u32 arm7UseBootstub = sendSystemIpcAndWait(SYSTEM_IPC_CMD_EXIT_TO_LAUNCHER, hasArm9Bootstub ? 1 : 0);
+    sendSystemIpcMessage(SYSTEM_IPC_CMD_EXIT_TO_LAUNCHER, 0);
 
     REG_IME = 0;
     REG_IE = 0;
     REG_IF = ~0u;
-
-    if (arm7UseBootstub && arm9Reboot != nullptr)
-    {
-        qm_jumpToArm9Bootstub(arm9Reboot);
-    }
 
     while (true)
     {
