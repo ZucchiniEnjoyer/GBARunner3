@@ -304,9 +304,20 @@ static void updateChannel3(void)
         samps >>= 4;
 
     // Centered signed wave sample in [-15..+15] scaled by wave volume (0, 4, 8, 12, 16)
+    // Use shift-and-add (avoids llvm-teak i40 mul ISel failure on volatile globals)
     s16 nib = (s16)(samps & 0xFu);
     s16 centered = (s16)((nib << 1) - 15);
-    sChannel3Sample = (s16)((centered * (s16)sChannel3Volume) >> 4);
+    u16 ch3Vol = sChannel3Volume;
+    if (ch3Vol == 16u)
+        sChannel3Sample = centered;
+    else if (ch3Vol == 12u)
+        sChannel3Sample = (s16)(((centered << 1) + centered) >> 2);
+    else if (ch3Vol == 8u)
+        sChannel3Sample = (s16)(centered >> 1);
+    else if (ch3Vol == 4u)
+        sChannel3Sample = (s16)(centered >> 2);
+    else
+        sChannel3Sample = 0;
 
     ptr++;
     if (sChannel3IsMode64)
@@ -344,6 +355,17 @@ static void updateChannel4(void)
 
     sChannel4CounterLo = (u16)(counter & 0xFFFFu);
     sChannel4CounterHi = (u16)(counter >> 16);
+}
+
+static s16 mulMasterVol(s16 x, u16 vol)
+{
+    u16 factor = (vol & 7u) + 1u; // 1..8
+    s16 acc = 0;
+    if (factor & 1u) acc = (s16)(acc + x);
+    if (factor & 2u) acc = (s16)(acc + (s16)(x << 1));
+    if (factor & 4u) acc = (s16)(acc + (s16)(x << 2));
+    if (factor & 8u) acc = (s16)(acc + (s16)(x << 3));
+    return acc;
 }
 
 void dmga_sample(s16* pSamp)
@@ -404,8 +426,8 @@ void dmga_sample(s16* pSamp)
     left <<= 2;
     right <<= 2;
 
-    left = (s16)(left * (s16)(1 + sMasterVolumeL));
-    right = (s16)(right * (s16)(1 + sMasterVolumeR));
+    left = mulMasterVol(left, sMasterVolumeL);
+    right = mulMasterVol(right, sMasterVolumeR);
 
     u16 mixVol = sMixVolume;
     if (mixVol > 2)
