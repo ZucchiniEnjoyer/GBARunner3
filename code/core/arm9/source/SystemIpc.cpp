@@ -24,6 +24,7 @@ struct Arm9BootStub
     u64 bootsig;
     void (*arm9reboot)(void);
     void (*arm7reboot)(void);
+    u32 bootaddr;
     u32 bootsize;
 };
 
@@ -85,12 +86,13 @@ u32 sysipc_setBacklightLevel(u32 level)
     return sendSystemIpcAndWait(SYSTEM_IPC_CMD_SET_BACKLIGHT_LEVEL, level & 0xF);
 }
 
-void sysipc_exitToLauncher(void)
+void sysipc_exitToLauncher(bool allowBootstub)
 {
     dc_invalidateRange((void*)0x02FF4000, 32);
     const volatile Arm9BootStub* bs = reinterpret_cast<const volatile Arm9BootStub*>(0x02FF4000);
     u32 arm9RebootAddr = reinterpret_cast<u32>(bs->arm9reboot);
-    bool hasArm9Bootstub = (bs->bootsig == kArm9BootStubMagic &&
+    bool hasArm9Bootstub = allowBootstub &&
+                           (bs->bootsig == kArm9BootStubMagic &&
                             arm9RebootAddr >= 0x02000000u &&
                             arm9RebootAddr < 0x03000000u);
     void (*arm9Reboot)(void) = hasArm9Bootstub ? bs->arm9reboot : nullptr;

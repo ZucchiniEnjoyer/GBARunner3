@@ -9,6 +9,7 @@
 #include "GbaIoRegOffsets.h"
 #include "Core/Environment.h"
 #include "Emulator/IoRegisters.h"
+#include "Fat/ff.h"
 #include "Fat/FsIpc.h"
 #include "Save/Save.h"
 #include "SdCache/SdCache.h"
@@ -1075,7 +1076,35 @@ static u32 runQuickMenuOnMenuStack(void)
         {
             f_sync(&gSaveFile);
         }
-        sysipc_exitToLauncher();
+
+        // If the embedded bootstub targets default BOOT.NDS (cluster 0x0FFFFFFF), verify
+        // /BOOT.NDS exists on the active drive; otherwise fall back to DSi warmboot
+        // rather than letting bootloader_menu loop forever on a missing file.
+        bool allowBootstub = true;
+        if (Environment::IsDsiMode())
+        {
+            dc_invalidateRange((void*)0x02FF4000, 32);
+            const volatile u32* bsWords = reinterpret_cast<const volatile u32*>(0x02FF4000);
+            if (bsWords[0] == 0x746F6F62u && bsWords[1] == 0x62757473u)
+            {
+                u32 loaderAddr = bsWords[4];
+                if (loaderAddr >= 0x02FF4000u && loaderAddr < 0x02FFE000u)
+                {
+                    dc_invalidateRange((void*)loaderAddr, 32);
+                    u32 storedCluster = *reinterpret_cast<const volatile u32*>(loaderAddr + 4u);
+                    if (storedCluster == 0x0FFFFFFFu)
+                    {
+                        FILINFO fno;
+                        if (f_stat("/BOOT.NDS", &fno) != FR_OK)
+                        {
+                            allowBootstub = false;
+                        }
+                    }
+                }
+            }
+        }
+
+        sysipc_exitToLauncher(allowBootstub);
     }
 
     // Wait for A/B/Start release so closing menu doesn't inject presses into GBA game

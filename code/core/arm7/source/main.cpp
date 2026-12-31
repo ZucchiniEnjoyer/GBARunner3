@@ -65,6 +65,7 @@ struct BootStub
     u64 bootsig;
     void (*arm9reboot)(void);
     void (*arm7reboot)(void);
+    u32 bootaddr;
     u32 bootsize;
 };
 
@@ -359,21 +360,24 @@ extern "C" void arm7_exitToLauncher(bool tryBootstub)
     // cannot steal bootstub's 0x0C04000C message from REG_IPC_FIFO_RX!
     rtos_disableIrqs();
     REG_IME = 0;
-    REG_IE = 0;
+
     if (isDSiMode())
     {
+        TMIO_deinit();
         REG_IE2 = 0;
     }
+    REG_IE = 0;
 
-    // Stop all ARM7 DMAs and timers
-    *(vu32*)0x040000B8 = 0;
-    *(vu32*)0x040000C4 = 0;
-    *(vu32*)0x040000D0 = 0;
-    *(vu32*)0x040000DC = 0;
-    *(vu16*)0x04000102 = 0;
-    *(vu16*)0x04000106 = 0;
-    *(vu16*)0x0400010A = 0;
-    *(vu16*)0x0400010E = 0;
+    // Stop all ARM7 DMAs, NDMAs (DSi), and timers
+    for (u32 i = 0; i < 4; ++i)
+    {
+        *(vu32*)(0x040000B8u + i * 12u) = 0;
+        *(vu16*)(0x04000102u + i * 4u) = 0;
+        if (isDSiMode())
+        {
+            *(vu32*)(0x0400411Cu + i * 0x1Cu) = 0; // NDMAxCNT
+        }
+    }
 
     REG_IF = ~0u;
     if (isDSiMode())
@@ -407,8 +411,12 @@ extern "C" void arm7_exitToLauncher(bool tryBootstub)
         *(vu16*)0x04000180 = 0x0000u;
         while ((*(vu16*)0x04000180 & 0x000Fu) != 0u);
 
-        // 3. Soft-reset ARM7 into *(u32*)0x02FFFE34 (TWiLightMenu++ / nds-hb-menu loader in VRAM)
-        asm volatile("swi 0x00");
+        // 3. Jump directly to *(u32*)0x02FFFE34 (TWiLightMenu++ / nds-hb-menu loader in VRAM).
+        // Do NOT use BIOS `swi 0x00`: on DSi (16 MB RAM), ARM7 BIOS SWI 0x00 reads the reset
+        // vector from 0x027FFE34 (inside our 10 MB SD Cache!) instead of 0x02FFFE34.
+        // Matches libnds swiSoftReset.s (`ldr r0, =0x02FFFE34; ldr r0, [r0]; bx r0`).
+        u32 entryAddr = *reinterpret_cast<const volatile u32*>(0x02FFFE34);
+        reinterpret_cast<void (*)(void)>(entryAddr)();
     }
     else
     {
