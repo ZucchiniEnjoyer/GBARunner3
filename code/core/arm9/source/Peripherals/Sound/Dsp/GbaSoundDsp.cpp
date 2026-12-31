@@ -99,7 +99,7 @@ static u32 sendArm7DspModeIpc(bool enableDsp)
 
 static constexpr u32 kCmdQueueWaitMaxTries = 256u;
 static constexpr u32 kBootSyncTimeoutSpins = 200000u;
-static constexpr u32 kRuntimeSyncTimeoutSpins = 16384u;
+static constexpr u32 kRuntimeSyncTimeoutSpins = 65536u;
 
 // Caller MUST hold dspLockIrqs()!
 static bool sendCommandLocked(u16 cmdLo, u16 cmdHi, u16 argLo, u16 argHi, bool sync,
@@ -266,6 +266,7 @@ bool gbas_dspInit(bool enableDsp)
     sFifoWriteIdx[0] = 0;
     sFifoWriteIdx[1] = 0;
     sDmaIrqCount = 0;
+    dsp_resetFifoErrorCount();
 
     // Ask ARM7 to mute/stop ARM7 sound channels and switch SNDEXCNT mix ratio to 100% DSP (preserving 32/47 kHz bit)
     u32 arm7Resp = sendArm7DspModeIpc(true);
@@ -338,6 +339,7 @@ bool gbas_dspReset(bool keepPaused)
     sFifoWriteIdx[0] = 0;
     sFifoWriteIdx[1] = 0;
     sDmaIrqCount = 0;
+    dsp_resetFifoErrorCount();
     sDspPaused = keepPaused;
     DSP_REG_PCLEAR = 0xFFFFu;
     dspUnlockIrqs(cpsr);
@@ -397,15 +399,40 @@ void gbas_dspFormatDebugInfo(char* out, u32 outSize)
     if (gGbaSoundUseDsp && sDspBooted)
     {
         u32 cpsr = dspLockIrqs();
-        u16 rPtr = dsp_read16(static_cast<u16>(sDspIpcAddr + DSP_IPC_OFF_READ_PTR));
-        u16 wPtr = dsp_read16(static_cast<u16>(sDspIpcAddr + DSP_IPC_OFF_WRITE_PTR));
-        u16 sCnt = dsp_read16(static_cast<u16>(sDspIpcAddr + DSP_IPC_OFF_SAMPLE_COUNT));
+        u16 rPtr = 0;
+        u16 wPtr = 0;
+        u16 sCnt = 0;
+        bool ok = dsp_fifoReadData(static_cast<u16>(sDspIpcAddr + DSP_IPC_OFF_READ_PTR), &rPtr, 1u)
+               && dsp_fifoReadData(static_cast<u16>(sDspIpcAddr + DSP_IPC_OFF_WRITE_PTR), &wPtr, 1u)
+               && dsp_fifoReadData(static_cast<u16>(sDspIpcAddr + DSP_IPC_OFF_SAMPLE_COUNT), &sCnt, 1u);
+        u16 psts = DSP_REG_PSTS;
+        u16 pcfg = DSP_REG_PCFG;
+        u32 fifoErrs = dsp_getFifoErrorCount();
         dspUnlockIrqs(cpsr);
-        mini_snprintf(out, outSize, "R:%02X W:%02X S:%04X D:%u",
-            static_cast<u32>(rPtr & 0xFFu),
-            static_cast<u32>(wPtr & 0xFFu),
-            static_cast<u32>(sCnt),
-            sDmaIrqCount);
+
+        if (!ok)
+        {
+            mini_snprintf(out, outSize, "ERR P:%04X C:%04X D:%u",
+                static_cast<u32>(psts),
+                static_cast<u32>(pcfg),
+                sDmaIrqCount);
+        }
+        else if (fifoErrs > 0)
+        {
+            mini_snprintf(out, outSize, "R:%02X W:%02X S:%04X E:%u",
+                static_cast<u32>(rPtr & 0xFFu),
+                static_cast<u32>(wPtr & 0xFFu),
+                static_cast<u32>(sCnt),
+                fifoErrs);
+        }
+        else
+        {
+            mini_snprintf(out, outSize, "R:%02X W:%02X S:%04X D:%u",
+                static_cast<u32>(rPtr & 0xFFu),
+                static_cast<u32>(wPtr & 0xFFu),
+                static_cast<u32>(sCnt),
+                sDmaIrqCount);
+        }
     }
     else if (Environment::IsDsiMode())
     {
@@ -566,4 +593,11 @@ void gbas_dspIrqHandler(void)
             dma_dmaSoundDsp(2u);
         }
     }
+
+    // Re-arm edge-triggered DSP semaphore IRQ (matches GBARunner2 irq.s):
+    // if a second semaphore bit arrived concurrently before clearing, toggling
+    // PMASK guarantees a fresh 0->1 rising edge on DS IRQ #24.
+    DSP_REG_PMASK = 0xFFFFu;
+    dsp_spinWait();
+    DSP_REG_PMASK = static_cast<u16>(~DSP_SEM_DMA_MASK);
 }

@@ -4,7 +4,18 @@
 #include "DspTlf.h"
 #include "DspHardware.h"
 
-static constexpr u32 kFifoTimeoutSpins = 8192u;
+static constexpr u32 kFifoTimeoutSpins = 16384u;
+static u32 sFifoErrorCount = 0;
+
+u32 dsp_getFifoErrorCount(void)
+{
+    return sFifoErrorCount;
+}
+
+void dsp_resetFifoErrorCount(void)
+{
+    sFifoErrorCount = 0;
+}
 
 static inline void compilerBarrier()
 {
@@ -246,15 +257,25 @@ bool dsp_waitWriteFifoDrained(u32 maxSpins)
     for (u32 i = 0; i < maxSpins; ++i)
     {
         u16 sts = DSP_REG_PSTS;
-        if ((sts & DSP_PSTS_WR_FIFO_EMPTY) && !(sts & DSP_PSTS_WR_XFER_BUSY))
+        if ((sts & DSP_PSTS_RD_FIFO_READY) && !(DSP_REG_PCFG & DSP_PCFG_RSTART))
+        {
+            vu16 discard = DSP_REG_PDATA;
+            (void)discard;
+            continue;
+        }
+        if ((sts & DSP_PSTS_WR_FIFO_EMPTY) &&
+            !(sts & (DSP_PSTS_WR_XFER_BUSY | DSP_PSTS_RD_XFER_BUSY)))
+        {
             return true;
+        }
     }
+    ++sFifoErrorCount;
     return false;
 }
 
 bool dsp_fifoWriteData(const u16* src, u16 dstWordAddr, u32 wordCount)
 {
-    // Drain any in-flight write FIFO words BEFORE touching DSP_REG_PADR (critical at 134 MHz)
+    // Drain any in-flight FIFO transfer BEFORE touching DSP_REG_PADR (critical at 134 MHz)
     if (!dsp_waitWriteFifoDrained(kFifoTimeoutSpins))
         return false;
 
@@ -270,6 +291,7 @@ bool dsp_fifoWriteData(const u16* src, u16 dstWordAddr, u32 wordCount)
         if (spins == 0)
         {
             DSP_REG_PCFG &= ~(DSP_PCFG_RLEN_MASK | DSP_PCFG_AUTOINC);
+            ++sFifoErrorCount;
             return false;
         }
         DSP_REG_PDATA = *src++;
@@ -304,6 +326,7 @@ bool dsp_fifoReadData(u16 srcWordAddr, u16* dst, u32 wordCount)
         if (spins == 0)
         {
             DSP_REG_PCFG &= ~(DSP_PCFG_RSTART | DSP_PCFG_RLEN_MASK | DSP_PCFG_AUTOINC);
+            ++sFifoErrorCount;
             return false;
         }
         *dst++ = DSP_REG_PDATA;
@@ -311,6 +334,15 @@ bool dsp_fifoReadData(u16 srcWordAddr, u16* dst, u32 wordCount)
 
     dsp_spinWait();
     DSP_REG_PCFG &= ~(DSP_PCFG_RSTART | DSP_PCFG_RLEN_MASK | DSP_PCFG_AUTOINC);
+    dsp_spinWait();
+    for (u32 i = 0; i < kFifoTimeoutSpins && (DSP_REG_PSTS & DSP_PSTS_RD_XFER_BUSY); ++i)
+    {
+        if (DSP_REG_PSTS & DSP_PSTS_RD_FIFO_READY)
+        {
+            vu16 discard = DSP_REG_PDATA;
+            (void)discard;
+        }
+    }
     return true;
 }
 

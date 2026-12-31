@@ -5,6 +5,7 @@
 int main(void)
 {
     icu_init();
+    dma_init();
     gbaa_init();
     gbaa_start();
     ipc_init();

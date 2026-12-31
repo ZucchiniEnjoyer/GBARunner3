@@ -35,6 +35,7 @@ SOURCES_C           := \
 	src/teak/icu.c \
 	src/teak/apbp.c \
 	src/teak/btdmp.c \
+	src/teak/dma.c \
 	src/dmg/dmgEnvelope.c \
 	src/dmg/dmgSweep.c
 

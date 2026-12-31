@@ -7,6 +7,12 @@
 arm_func dsp_spinWait
     nop
     nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
     bx lr
 
 .section ".itcm", "ax"

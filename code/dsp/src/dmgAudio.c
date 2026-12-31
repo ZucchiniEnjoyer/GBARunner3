@@ -338,12 +338,15 @@ static void updateChannel4(void)
 
     u32 cycles = (u32)(sChannel4Div ? (sChannel4Div << 1) : 1u);
     cycles <<= (sChannel4ShiftFreq + 12);
+    if (cycles == 0)
+        return;
 
     u32 counter = ((u32)sChannel4CounterHi << 16) | (u32)sChannel4CounterLo;
     counter += sNoiseTicksPerSample;
 
     u16 xorMask = sChannel4Is7Bit ? 0x60u : 0x6000u;
-    while (counter >= cycles)
+    u16 maxSteps = 32u;
+    while (counter >= cycles && maxSteps--)
     {
         counter -= cycles;
         u16 lfsr = sChannel4Lfsr;

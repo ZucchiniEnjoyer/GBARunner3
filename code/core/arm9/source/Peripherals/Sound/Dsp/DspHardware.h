@@ -120,6 +120,8 @@ bool dsp_fifoWriteData(const u16* src, u16 dstWordAddr, u32 wordCount);
 bool dsp_fifoReadData(u16 srcWordAddr, u16* dst, u32 wordCount);
 u16 dsp_read16(u16 wordAddr);
 void dsp_write16(u16 wordAddr, u16 val);
+u32 dsp_getFifoErrorCount(void);
+void dsp_resetFifoErrorCount(void);
 
 bool dsp_sendDataTimeout(int id, u16 data, u32 maxSpins);
 bool dsp_receiveDataTimeout(int id, u16* outData, u32 maxSpins);

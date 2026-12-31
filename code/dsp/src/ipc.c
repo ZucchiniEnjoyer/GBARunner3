@@ -72,7 +72,12 @@ void onIpcCommandReceived(void)
 
         if (cmdHi & DSP_CMD_FLAG_SYNC_HI)
         {
-            apbp_sendData(0, 1);
+            // Never spin indefinitely inside INT0 (which masks INT1 audio):
+            // wait briefly if previous REP0 is still unread, then reply anyway.
+            for (u16 spin = 0; spin < 8192u && (REG_APBP_STAT & APBP_STAT_REP0_UNREAD); ++spin)
+            {
+            }
+            REG_APBP_REP0 = 1;
         }
 
         processed++;

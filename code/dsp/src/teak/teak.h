@@ -19,5 +19,6 @@ typedef volatile u32 vu32;
 
 #include "apbp.h"
 #include "btdmp.h"
+#include "dma.h"
 #include "icu.h"
 #include "cpu.h"
